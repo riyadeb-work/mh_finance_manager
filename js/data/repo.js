@@ -185,6 +185,86 @@ export async function forceDeleteCategory(repo, id, { reassignToId = null, skipO
 }
 
 /**
+ * Permanently deletes (soft-delete tombstone for sync) an account even if referenced by records.
+ * Reassigns referencing records (accountId/toAccountId), planned bills, rent, and defaultAccountId
+ * to reassignToId. Returns snapshots so callers can offer an exact Undo action.
+ */
+export async function forceDeleteAccount(repo, id, { reassignToId = null, skipOutbox = false } = {}) {
+  const existing = await repo.getById('accounts', id);
+  if (!existing) return null;
+
+  const targetId = reassignToId && reassignToId !== id ? reassignToId : null;
+  const allRecords = await repo.db.getAll('records');
+  const matchingRecords = allRecords.filter((r) => r.accountId === id || r.toAccountId === id);
+  const previousRecords = matchingRecords.map((r) => structuredClone(r));
+
+  if (matchingRecords.length > 0 && !targetId) {
+    throw new Error('Choose another account to reassign existing records before deleting this account.');
+  }
+
+  if (matchingRecords.length > 0) {
+    await repo.saveMany(
+      'records',
+      matchingRecords.map((r) => ({
+        ...r,
+        accountId: r.accountId === id ? targetId : r.accountId,
+        toAccountId: r.toAccountId === id ? targetId : r.toAccountId,
+      })),
+      { skipOutbox }
+    );
+  }
+
+  const allPlanned = await repo.db.getAll('planned');
+  const matchingPlanned = allPlanned.filter((p) => p.accountId === id);
+  const previousPlanned = matchingPlanned.map((p) => structuredClone(p));
+  if (matchingPlanned.length > 0) {
+    await repo.saveMany(
+      'planned',
+      matchingPlanned.map((p) => ({ ...p, accountId: targetId || p.accountId })),
+      { skipOutbox }
+    );
+  }
+
+  const allRent = await repo.db.getAll('rent');
+  const matchingRent = allRent.filter((rt) => rt.accountId === id);
+  const previousRent = matchingRent.map((rt) => structuredClone(rt));
+  if (matchingRent.length > 0) {
+    await repo.saveMany(
+      'rent',
+      matchingRent.map((rt) => ({ ...rt, accountId: targetId || '' })),
+      { skipOutbox }
+    );
+  }
+
+  const settings = await repo.getSettings();
+  const previousDefaultAccountId = settings.defaultAccountId;
+  if (settings.defaultAccountId === id && targetId) {
+    await repo.updateSettings({ defaultAccountId: targetId }, { skipOutbox });
+  }
+
+  const ts = nowIso();
+  const tombstone = {
+    ...existing,
+    updatedAt: ts,
+    deletedAt: ts,
+  };
+  const ops = [{ type: 'put', store: 'accounts', value: tombstone }];
+  if (!skipOutbox) {
+    ops.push({ type: 'put', store: 'outbox', value: outboxEntry('accounts', tombstone, ts) });
+  }
+  await repo.db.batch(ops);
+
+  return {
+    deleted: tombstone,
+    reassignedRecordsCount: matchingRecords.filter((r) => !r.deletedAt).length,
+    previousRecords,
+    previousPlanned,
+    previousRent,
+    previousDefaultAccountId,
+  };
+}
+
+/**
  * Clears all entity stores and outbox, resets sync/backup metadata, and re-seeds fresh defaults.
  * Preserves device-only preferences (theme, PIN, autoSyncEnabled, cloudAuthExpected).
  * @param {object} repo

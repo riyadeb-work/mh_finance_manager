@@ -6,6 +6,7 @@ import {
   createRepository,
   factoryResetLocal,
   findLikelyDuplicateRecord,
+  forceDeleteAccount,
   forceDeleteCategory,
   sortCategories,
 } from '../js/data/repo.js';
@@ -213,6 +214,33 @@ describe('repo.js & db.js', () => {
     assert.deepEqual((await repo.getById('budgets', 'b1')).versions[0].categoryIds, ['c-other']);
     assert.equal((await repo.list('categories')).some((c) => c.id === 'c-food'), false);
     assert.equal((await repo.getOutbox()).some((o) => o.key === 'categories/c-food'), true);
+  });
+
+  it('forceDeleteAccount deletes unused and referenced accounts with reassignment and defaultAccountId update', async () => {
+    const repo = createRepository(createMemoryDatabase());
+    await repo.save('accounts', { id: 'a-old', name: 'Old Bank', type: 'Bank', openingBalance: 0, color: '#000', archived: false });
+    await repo.save('accounts', { id: 'a-new', name: 'New Bank', type: 'Bank', openingBalance: 0, color: '#000', archived: false });
+    await repo.save('accounts', { id: 'a-unused', name: 'Unused', type: 'Cash', openingBalance: 0, color: '#000', archived: false });
+    await repo.updateSettings({ defaultAccountId: 'a-old' });
+
+    await repo.save('records', { id: 'r1', type: 'expense', amount: toPaise(500), accountId: 'a-old', categoryId: 'c1', date: '2026-04-01' });
+    await repo.save('records', { id: 'r2', type: 'transfer', amount: toPaise(300), accountId: 'a-new', toAccountId: 'a-old', categoryId: null, date: '2026-04-02' });
+    await repo.save('planned', { id: 'p1', title: 'EMI', amount: toPaise(1000), dueDate: '2026-04-10', accountId: 'a-old', categoryId: 'c1', recurrence: 'monthly', status: 'pending' });
+    await repo.save('rent', { id: 'main', monthlyRent: toPaise(15000), accountId: 'a-old' });
+
+    const unusedRes = await forceDeleteAccount(repo, 'a-unused');
+    assert.ok(unusedRes.deleted.deletedAt);
+    assert.equal((await repo.list('accounts')).some((a) => a.id === 'a-unused'), false);
+
+    const res = await forceDeleteAccount(repo, 'a-old', { reassignToId: 'a-new' });
+    assert.ok(res.deleted.deletedAt);
+    assert.equal(res.reassignedRecordsCount, 2);
+    assert.equal((await repo.getById('records', 'r1')).accountId, 'a-new');
+    assert.equal((await repo.getById('records', 'r2')).toAccountId, 'a-new');
+    assert.equal((await repo.getById('planned', 'p1')).accountId, 'a-new');
+    assert.equal((await repo.getById('rent', 'main')).accountId, 'a-new');
+    assert.equal((await repo.getSettings()).defaultAccountId, 'a-new');
+    assert.equal((await repo.getOutbox()).some((o) => o.key === 'accounts/a-old'), true);
   });
 });
 

@@ -7,8 +7,9 @@
 import { computeCreditCardDates } from '../core/recurrence.js';
 import { formatDisplayDate, todayStr } from '../core/dates.js';
 import { formatMoney, parseMoneyInput, toRupees } from '../core/money.js';
-import { computeAccountBalance } from '../data/repo.js';
+import { computeAccountBalance, forceDeleteAccount } from '../data/repo.js';
 import { clear, el, icon } from './dom.js';
+import { openConfirmDialog } from './components/dialog.js';
 import { showToast } from './components/toast.js';
 
 const ACCOUNT_TYPES = ['Bank', 'Cash', 'Credit', 'Savings', 'Investment'];
@@ -50,6 +51,141 @@ export async function renderAccountsScreen(container, ctx) {
   function resetForm() {
     editingId = null;
     Object.assign(form, { name: '', type: 'Bank', openingBalanceRaw: '0', color: '#0f766e', creditLimitRaw: '0', statementDay: '', dueDay: '' });
+  }
+
+  const countRecordsForAcc = (accId) =>
+    records.filter((r) => r.accountId === accId || r.toAccountId === accId).length;
+
+  function promptReassignAndDeleteAccount(acc, usedCount, replacements) {
+    return new Promise((resolve) => {
+      const root = document.getElementById('dialog-root');
+      if (!root) {
+        resolve({ confirmed: false, reassignToId: null });
+        return;
+      }
+
+      let chosen = replacements[0]?.id || '';
+      const previousFocus = document.activeElement;
+      clear(root);
+
+      const finish = (result) => {
+        document.removeEventListener('keydown', onKeyDown);
+        clear(root);
+        if (previousFocus && typeof previousFocus.focus === 'function') {
+          previousFocus.focus();
+        }
+        resolve(result);
+      };
+
+      const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          finish({ confirmed: false, reassignToId: null });
+        }
+      };
+      document.addEventListener('keydown', onKeyDown);
+
+      const selectEl = el(
+        'select',
+        {
+          id: 'del-acc-reassign',
+          className: 'select',
+          onChange: (e) => { chosen = e.target.value; },
+        },
+        replacements.map((r) => el('option', { value: r.id, selected: chosen === r.id }, `${r.name} (${r.type})`))
+      );
+
+      const backdrop = el(
+        'div',
+        {
+          className: 'sheet-backdrop',
+          onClick: (e) => {
+            if (e.target === backdrop) finish({ confirmed: false, reassignToId: null });
+          },
+        },
+        el(
+          'div',
+          {
+            className: 'sheet',
+            role: 'alertdialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'del-acc-title',
+          },
+          el('div', { className: 'sheet-header' }, el('h2', { id: 'del-acc-title', className: 'sheet-title' }, `Delete "${acc.name}"?`)),
+          el(
+            'p',
+            { style: { margin: '0 0 12px', color: 'var(--text-muted)' } },
+            `${usedCount} record${usedCount === 1 ? '' : 's'} use this account. Choose another account to move them to before deleting.`
+          ),
+          el('div', { className: 'field', style: { marginBottom: '14px' } }, el('label', { htmlFor: 'del-acc-reassign' }, 'Reassign records to'), selectEl),
+          el(
+            'div',
+            { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px' } },
+            el('button', { type: 'button', className: 'btn btn-secondary', onClick: () => finish({ confirmed: false, reassignToId: null }) }, 'Cancel'),
+            el('button', { type: 'button', className: 'btn btn-danger', onClick: () => finish({ confirmed: true, reassignToId: chosen || null }) }, 'Delete account')
+          )
+        )
+      );
+
+      root.appendChild(backdrop);
+      selectEl.focus();
+    });
+  }
+
+  async function handleDeleteAccount(acc) {
+    const activeOthers = accounts.filter((a) => !a.archived && a.id !== acc.id);
+    if (!acc.archived && activeOthers.length === 0) {
+      showToast('Keep at least one active account. Add another account before deleting this one.');
+      return;
+    }
+
+    const usedCount = countRecordsForAcc(acc.id);
+    const replacements = accounts.filter((a) => a.id !== acc.id && !a.archived);
+    let reassignToId = replacements[0]?.id || null;
+
+    if (usedCount === 0) {
+      const ok = await openConfirmDialog({
+        title: `Delete "${acc.name}"?`,
+        message: 'This account is not used by any active records and will be deleted.',
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+    } else {
+      if (replacements.length === 0) {
+        showToast('Create or unarchive another account first to reassign existing records.');
+        return;
+      }
+      const result = await promptReassignAndDeleteAccount(acc, usedCount, replacements);
+      if (!result.confirmed) return;
+      reassignToId = result.reassignToId;
+    }
+
+    try {
+      const res = await forceDeleteAccount(repo, acc.id, { reassignToId });
+      if (!res) return;
+      showToast(
+        res.reassignedRecordsCount > 0
+          ? `Deleted "${acc.name}" (moved ${res.reassignedRecordsCount} record${res.reassignedRecordsCount === 1 ? '' : 's'}).`
+          : `Deleted "${acc.name}".`,
+        {
+          durationMs: 8000,
+          onUndo: async () => {
+            await repo.restore('accounts', acc.id);
+            if (res.previousRecords.length > 0) await repo.saveMany('records', res.previousRecords);
+            if (res.previousPlanned.length > 0) await repo.saveMany('planned', res.previousPlanned);
+            if (res.previousRent.length > 0) await repo.saveMany('rent', res.previousRent);
+            if (res.previousDefaultAccountId === acc.id) {
+              await repo.updateSettings({ defaultAccountId: acc.id });
+            }
+            await ctx.rerender();
+          },
+        }
+      );
+      await ctx.rerender();
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   function render() {
@@ -167,6 +303,7 @@ export async function renderAccountsScreen(container, ctx) {
                     type: 'button',
                     className: 'btn-icon',
                     'aria-label': `Archive ${acc.name}`,
+                    title: 'Archive',
                     onClick: async () => {
                       await repo.save('accounts', { ...acc, archived: true });
                       showToast(`Archived ${acc.name}.`, {
@@ -179,6 +316,18 @@ export async function renderAccountsScreen(container, ctx) {
                     },
                   },
                   icon('archive')
+                ),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn-icon',
+                    style: { color: 'var(--danger)' },
+                    'aria-label': `Delete ${acc.name}`,
+                    title: 'Delete',
+                    onClick: () => handleDeleteAccount(acc),
+                  },
+                  icon('delete')
                 )
               )
             ),
@@ -211,17 +360,32 @@ export async function renderAccountsScreen(container, ctx) {
                   { className: 'kv-row' },
                   el('span', null, `${acc.name} (${acc.type})`),
                   el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'btn btn-secondary btn-sm',
-                      onClick: async () => {
-                        await repo.save('accounts', { ...acc, archived: false });
-                        showToast(`Restored ${acc.name}.`);
-                        await ctx.rerender();
+                    'div',
+                    { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-secondary btn-sm',
+                        onClick: async () => {
+                          await repo.save('accounts', { ...acc, archived: false });
+                          showToast(`Restored ${acc.name}.`);
+                          await ctx.rerender();
+                        },
                       },
-                    },
-                    'Unarchive'
+                      'Unarchive'
+                    ),
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn-danger-soft btn-sm',
+                        'aria-label': `Delete ${acc.name}`,
+                        onClick: () => handleDeleteAccount(acc),
+                      },
+                      icon('delete'),
+                      'Delete'
+                    )
                   )
                 )
               )

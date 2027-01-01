@@ -81,4 +81,30 @@ describe('reports.js', () => {
     assert.equal(lines.length, 2);
     assert.ok(lines[1].includes(`"'=HYPERLINK(""x"")"`));
   });
+
+  it('builds 6-cycle cash flow and cycle-aligned daily heatmap using cycleStartDay even under this_cycle filter', () => {
+    const crossCycleRecords = [
+      ...records,
+      { id: 'prev-c', type: 'expense', amount: toPaise(1200), accountId: 'acc-bank', categoryId: 'cat-food', date: '2026-02-20', payee: 'Cafe', note: '', tags: [] },
+      { id: 'cur-c', type: 'expense', amount: toPaise(800), accountId: 'acc-bank', categoryId: 'cat-food', date: '2026-03-27', payee: 'Grocer', note: '', tags: [] },
+    ];
+    const report = buildFullReport({
+      records: crossCycleRecords,
+      accounts,
+      categories,
+      budgets: [],
+      settings: { cycleStartDay: 26, locale: 'en-IN', warnPct: 80, paceTolerancePct: 10 },
+      todayStr: '2026-04-02',
+      filter: { preset: 'this_cycle' },
+    });
+
+    assert.equal(report.focusCycle.startDate, '2026-03-26');
+    assert.equal(report.focusCycle.endDate, '2026-04-25');
+    assert.equal(report.dailyPerf.days[0].date, '2026-03-26');
+    assert.equal(report.dailyPerf.days.at(-1).date, '2026-04-25');
+    const prevBar = report.cycleComparison.find((c) => c.cycleId === '2026-01-26');
+    assert.equal(prevBar.expense, toPaise(1200));
+    const curBar = report.cycleComparison.find((c) => c.cycleId === '2026-03-26');
+    assert.equal(curBar.expense, toPaise(25800)); // 20000 + 5000 + 800
+  });
 });

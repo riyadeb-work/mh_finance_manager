@@ -5,7 +5,7 @@
  */
 
 import { buildFullReport, exportRecordsToCsv } from '../core/reports.js';
-import { todayStr } from '../core/dates.js';
+import { formatDisplayDate, todayStr } from '../core/dates.js';
 import { formatCompactMoney, formatMoney, parseMoneyInput, toRupees } from '../core/money.js';
 import { exportBackup } from '../data/backup.js';
 import { clear, el, icon, renderStatusChip } from './dom.js';
@@ -392,8 +392,22 @@ export async function renderReportsScreen(container, ctx) {
       );
     }
 
-    // 4. Calendar Heatmap + Under-budget streak + Days over/under
+    // 4. Calendar Heatmap + Under-budget streak + Days over/under (arranged strictly by billing cycle)
     const dp = report.dailyPerf;
+    const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const leadingSpacers = dp.days.length > 0 ? dp.days[0].weekday : 0;
+    const spansTwoMonths = dp.days.length > 1 && dp.days[0].date.slice(0, 7) !== dp.days.at(-1).date.slice(0, 7);
+
+    const periodBanner = el(
+      'div',
+      { className: 'cycle-sub num', style: { marginBottom: '10px' } },
+      report.period.startDate && report.period.endDate
+        ? `Billing cycle range: ${formatDisplayDate(report.period.startDate, settings.locale, { day: 'numeric', month: 'short', year: 'numeric' })} – ${formatDisplayDate(report.period.endDate, settings.locale, { day: 'numeric', month: 'short', year: 'numeric' })}`
+        : `Range: ${report.period.label}`
+    );
+
+    bodyRoot.prepend(periodBanner);
+
     bodyRoot.appendChild(
       el(
         'div',
@@ -404,11 +418,17 @@ export async function renderReportsScreen(container, ctx) {
           el('h2', { style: { margin: '0', fontSize: '0.96rem' } }, `Daily heatmap · ${report.focusCycle.label}`),
           el('span', { className: 'cycle-sub num' }, `Streak: ${dp.currentStreak}d (best ${dp.bestStreak}d)`)
         ),
-        el('div', { className: 'cycle-sub num', style: { marginTop: '4px' } }, `Days under allowance: ${dp.daysUnder} · Days over: ${dp.daysOver} · Tap a day to inspect`),
+        el('div', { className: 'cycle-sub num', style: { marginTop: '4px' } }, `${report.focusCycle.rangeLabel} · Under: ${dp.daysUnder} · Over: ${dp.daysOver} · Tap a day`),
+        el(
+          'div',
+          { className: 'heatmap-weekdays', 'aria-hidden': 'true' },
+          weekdayNames.map((wd) => el('span', { className: 'heatmap-weekday' }, wd))
+        ),
         el(
           'div',
           { className: 'heatmap-grid' },
-          dp.days.map((d) => {
+          Array.from({ length: leadingSpacers }, () => el('div', { className: 'heatmap-spacer', 'aria-hidden': 'true' })),
+          dp.days.map((d, idx) => {
             const cls =
               d.status === 'over'
                 ? 'is-danger'
@@ -417,6 +437,10 @@ export async function renderReportsScreen(container, ctx) {
                   : d.status === 'under'
                     ? 'is-ok'
                     : '';
+            const showMonthTag = spansTwoMonths && (idx === 0 || d.dayNum === 1);
+            const dayTag = showMonthTag
+              ? formatDisplayDate(d.date, settings.locale, { day: 'numeric', month: 'short' })
+              : String(d.dayNum);
             return el(
               'button',
               {
@@ -428,8 +452,8 @@ export async function renderReportsScreen(container, ctx) {
                   renderHeatmapDetail();
                 },
               },
-              el('strong', null, String(d.dayNum)),
-              d.spend > 0 ? el('span', { style: { fontSize: '0.66rem' } }, formatCompactMoney(d.spend, { ...settings, symbol: false })) : null
+              el('strong', { className: showMonthTag ? 'heatmap-day-tag' : '' }, dayTag),
+              d.spend > 0 ? el('span', { style: { fontSize: '0.64rem' } }, formatCompactMoney(d.spend, { ...settings, symbol: false })) : null
             );
           })
         ),

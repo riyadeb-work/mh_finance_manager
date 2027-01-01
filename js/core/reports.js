@@ -314,10 +314,16 @@ export function buildFullReport({
     .filter((x) => x.amount !== 0)
     .sort((a, b) => b.amount - a.amount);
 
-  // 5. Cycle-to-cycle comparison (last 6 cycles)
+  // 5. Cycle-to-cycle comparison (last 6 billing cycles, obeying non-date filters)
   const trendCycles = getRecentCycles(todayStr, cycleStartDay, 6, true, locale);
+  const trendRecords = filterReportRecords(
+    records,
+    { accounts, categories, budgets },
+    filter,
+    { startDate: trendCycles[0].startDate, endDate: trendCycles.at(-1).endDate }
+  );
   const cycleComparison = trendCycles.map((c) => {
-    const cRecs = filtered.filter((r) => compareDates(r.date, c.startDate) >= 0 && compareDates(r.date, c.endDate) <= 0);
+    const cRecs = trendRecords.filter((r) => compareDates(r.date, c.startDate) >= 0 && compareDates(r.date, c.endDate) <= 0);
     const cf = computeCashFlowAnd503020(cRecs, accounts, categories);
     return { cycleId: c.id, label: c.label, income: cf.income, expense: cf.expense, net: cf.netCashFlow };
   });

@@ -30,6 +30,12 @@ const PIE_PALETTE = [
   '#65a30d', '#0284c7', '#c026d3', '#b45309', '#475569',
 ];
 
+function getPieColor(index) {
+  if (index < PIE_PALETTE.length) return PIE_PALETTE[index];
+  const hue = Math.round(((index - PIE_PALETTE.length) * 137.508 + 20) % 360);
+  return `hsl(${hue} 62% 48%)`;
+}
+
 function destroyHomePieChart() {
   if (homePieChart) {
     try { homePieChart.destroy(); } catch { /* ignore */ }
@@ -358,9 +364,9 @@ export async function renderHomeScreen(container, ctx) {
   }
 
   const cycleLimitCard = sectionCard({
-    title: 'Monthly cycle limit',
+    title: 'Cycle spending limit',
     iconName: 'speed',
-    subtitle: 'All expense categories combined',
+    subtitle: `All expense categories · ${cycle.rangeLabel}`,
     action: monthlyLimit > 0
       ? el(
           'button',
@@ -380,7 +386,7 @@ export async function renderHomeScreen(container, ctx) {
     className: 'home-limit-card',
   });
 
-  // c) HOMEPAGE-ONLY: Spending by Category Pie Chart Card (all expense categories)
+  // c) HOMEPAGE-ONLY: Spending by Category Pie Chart Card (ALL categories in current cycle, shown at bottom)
   const pieEntries = [...spendByCat.entries()]
     .filter(([, amt]) => amt > 0)
     .map(([catId, amt]) => {
@@ -396,13 +402,13 @@ export async function renderHomeScreen(container, ctx) {
     .sort((a, b) => b.amount - a.amount)
     .map((entry, idx) => ({
       ...entry,
-      color: PIE_PALETTE[idx % PIE_PALETTE.length],
+      color: getPieColor(idx),
       pct: safeTotalSpent > 0 ? Math.round((entry.amount * 100) / safeTotalSpent) : 0,
     }));
 
   const pieCanvas = el('canvas', {
     role: 'img',
-    'aria-label': `Category spending pie chart showing ${pieEntries.length} categories totaling ${fmt(safeTotalSpent)}`,
+    'aria-label': `Category spending pie chart showing all ${pieEntries.length} categories totaling ${fmt(safeTotalSpent)}`,
   });
 
   const pieBody = pieEntries.length === 0
@@ -415,7 +421,7 @@ export async function renderHomeScreen(container, ctx) {
       )
     : el(
         'div',
-        { className: 'home-pie-wrap' },
+        { className: 'home-pie-wrap home-pie-wrap-wide' },
         el(
           'div',
           { className: 'home-pie-canvas-box' },
@@ -431,7 +437,7 @@ export async function renderHomeScreen(container, ctx) {
         el(
           'div',
           { className: 'home-pie-legend' },
-          pieEntries.slice(0, 6).map((entry) =>
+          pieEntries.map((entry) =>
             el(
               'div',
               { className: 'home-legend-row' },
@@ -440,42 +446,21 @@ export async function renderHomeScreen(container, ctx) {
               el('span', { className: 'home-legend-name' }, entry.name),
               el('span', { className: 'home-legend-val num' }, `${fmt(entry.amount)} · ${entry.pct}%`)
             )
-          ),
-          pieEntries.length > 6
-            ? el(
-                'details',
-                { className: 'details-box home-legend-more' },
-                el('summary', null, `Show ${pieEntries.length - 6} more categories`),
-                pieEntries.slice(6).map((entry) =>
-                  el(
-                    'div',
-                    { className: 'home-legend-row' },
-                    el('span', { className: 'home-legend-dot', style: { backgroundColor: entry.color }, 'aria-hidden': 'true' }),
-                    icon(entry.iconName, 'home-legend-icon'),
-                    el('span', { className: 'home-legend-name' }, entry.name),
-                    el('span', { className: 'home-legend-val num' }, `${fmt(entry.amount)} · ${entry.pct}%`)
-                  )
-                )
-              )
-            : null
+          )
         )
       );
 
   const pieCard = sectionCard({
     title: 'Spending by category',
     iconName: 'pie_chart',
-    subtitle: 'All expense categories this cycle',
+    subtitle: `All ${pieEntries.length} active categories · ${cycle.rangeLabel}`,
     badge: pieEntries.length,
     body: pieBody,
     className: 'home-pie-card',
   });
 
-  const blocks = [
-    cycleHeader,
-    el('div', { className: 'home-bento-grid' }, cycleLimitCard, pieCard),
-  ];
-
-  // d) Today hero & alerts / empty-budget setup
+  // d) Combined TOP Budgets card: Today's allowance + Category budgets in one card, clearly distinguished
+  let combinedBudgetsCard;
   if (summary.items.length === 0) {
     const expenseCats = categories.filter((c) => c.type === 'expense' && !c.archived);
     const suggestions = expenseCats
@@ -487,43 +472,42 @@ export async function renderHomeScreen(container, ctx) {
       .sort((a, b) => b.median - a.median)
       .slice(0, 4);
 
-    blocks.push(
-      sectionCard({
-        title: 'Category budgets',
-        iconName: 'donut_large',
-        subtitle: 'Optional daily or monthly limits per category',
-        action: el('a', { href: '#budget-edit', className: 'btn btn-primary btn-sm' }, icon('add'), 'Create'),
-        body: el(
-          'div',
-          null,
-          el(
-            'p',
-            { style: { margin: '0 0 10px', color: 'var(--text-muted)', fontSize: '0.88rem' } },
-            'Add a category budget to get daily safe-to-spend allowances and pace warnings alongside your overall monthly limit.'
-          ),
-          suggestions.length > 0
-            ? el(
-                'div',
-                null,
-                el('div', { className: 'cycle-sub', style: { fontWeight: '600', marginBottom: '6px' } }, 'Suggested from your last 3 full cycles:'),
-                suggestions.map((s) =>
+    combinedBudgetsCard = sectionCard({
+      title: 'Budgets',
+      iconName: 'donut_large',
+      subtitle: 'Today allowance & category limits',
+      action: el('a', { href: '#budget-edit', className: 'btn btn-primary btn-sm' }, icon('add'), 'Create'),
+      body: el(
+        'div',
+        null,
+        el(
+          'p',
+          { style: { margin: '0 0 10px', color: 'var(--text-muted)', fontSize: '0.88rem' } },
+          'Add a daily or cycle budget to see your safe-to-spend allowance today and catch overspending early.'
+        ),
+        suggestions.length > 0
+          ? el(
+              'div',
+              null,
+              el('div', { className: 'cycle-sub', style: { fontWeight: '600', marginBottom: '6px' } }, 'Suggested from your last 3 full cycles:'),
+              suggestions.map((s) =>
+                el(
+                  'div',
+                  { className: 'kv-row' },
+                  el('span', null, s.cat.name),
                   el(
                     'div',
-                    { className: 'kv-row' },
-                    el('span', null, s.cat.name),
-                    el(
-                      'div',
-                      { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-                      el('span', { className: 'num', style: { fontWeight: '600' } }, `${fmt(s.median)}/cycle`),
-                      el('a', { href: `#budget-edit?categoryId=${encodeURIComponent(s.cat.id)}`, className: 'btn btn-secondary btn-sm' }, 'Use')
-                    )
+                    { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                    el('span', { className: 'num', style: { fontWeight: '600' } }, `${fmt(s.median)}/cycle`),
+                    el('a', { href: `#budget-edit?categoryId=${encodeURIComponent(s.cat.id)}`, className: 'btn btn-secondary btn-sm' }, 'Use')
                   )
                 )
               )
-            : null
-        ),
-      })
-    );
+            )
+          : null
+      ),
+      className: 'home-budgets-combined',
+    });
   } else {
     const hero = summary.heroToday;
     const heroMeta = statusMeta(hero.status);
@@ -533,51 +517,53 @@ export async function renderHomeScreen(container, ctx) {
         ? 100
         : 0;
 
-    blocks.push(
+    const todaySubpanel = el(
+      'div',
+      { className: 'home-today-subpanel', 'aria-label': "Today's budget" },
       el(
-        'section',
-        { className: 'hero-card home-today-card', 'aria-label': "Today's budget" },
+        'div',
+        { className: 'hero-top' },
         el(
-          'div',
-          { className: 'hero-top' },
-          el('span', { className: 'hero-eyebrow' }, 'Today (daily budgets)'),
-          hero.hasDailyBudgets && hero.state === 'current' ? renderStatusChip(hero.status) : null
+          'span',
+          { className: 'home-subpanel-eyebrow' },
+          icon('today'),
+          el('span', null, 'Today · Daily budgets')
         ),
-        hero.hasDailyBudgets && hero.state === 'current'
-          ? [
-              el(
-                'div',
-                { className: `hero-figure num is-${heroMeta.tone}` },
-                hero.leftToday >= 0
-                  ? `${fmt(hero.leftToday)} left`
-                  : `${fmt(Math.abs(hero.leftToday))} over`
-              ),
-              el(
-                'div',
-                { className: 'hero-sub num' },
-                `${fmtPlain(hero.spentToday)} of ${fmtPlain(hero.allowance)} spent today`
-              ),
-              el(
-                'div',
-                { className: 'progress-track', role: 'progressbar', 'aria-valuenow': String(heroPct), 'aria-valuemin': '0', 'aria-valuemax': '100' },
-                el('div', { className: `progress-fill is-${heroMeta.tone}`, style: { width: `${heroPct}%` } })
-              ),
-            ]
-          : el(
+        hero.hasDailyBudgets && hero.state === 'current' ? renderStatusChip(hero.status) : null
+      ),
+      hero.hasDailyBudgets && hero.state === 'current'
+        ? [
+            el(
               'div',
-              { className: 'hero-sub', style: { marginTop: '8px', marginBottom: '0' } },
-              hero.hasDailyBudgets
-                ? `Viewing ${hero.state} cycle — switch back to Today for live daily allowance.`
-                : 'No daily-paced budgets active in this cycle.'
-            )
-      )
+              { className: `hero-figure num is-${heroMeta.tone}` },
+              hero.leftToday >= 0
+                ? `${fmt(hero.leftToday)} left`
+                : `${fmt(Math.abs(hero.leftToday))} over`
+            ),
+            el(
+              'div',
+              { className: 'hero-sub num', style: { marginBottom: '8px' } },
+              `${fmtPlain(hero.spentToday)} of ${fmtPlain(hero.allowance)} spent today`
+            ),
+            el(
+              'div',
+              { className: 'progress-track', role: 'progressbar', 'aria-valuenow': String(heroPct), 'aria-valuemin': '0', 'aria-valuemax': '100' },
+              el('div', { className: `progress-fill is-${heroMeta.tone}`, style: { width: `${heroPct}%` } })
+            ),
+          ]
+        : el(
+            'div',
+            { className: 'hero-sub', style: { marginTop: '6px', marginBottom: '0' } },
+            hero.hasDailyBudgets
+              ? `Viewing ${hero.state} cycle — switch back to Today for live daily allowance.`
+              : 'No daily-paced budgets active in this cycle.'
+          )
     );
 
-    if (summary.alerts.length > 0) {
-      blocks.push(
-        el(
-          'section',
-          { className: 'alert-strip', 'aria-label': 'Budget alerts' },
+    const alertsBlock = summary.alerts.length > 0
+      ? el(
+          'div',
+          { className: 'alert-strip home-inline-alerts', 'aria-label': 'Budget alerts' },
           summary.alerts.map((item) => {
             const tone = statusMeta(item.status).tone;
             return el(
@@ -591,8 +577,7 @@ export async function renderHomeScreen(container, ctx) {
             );
           })
         )
-      );
-    }
+      : null;
 
     const cs = summary.cycleSummary;
     const csMeta = statusMeta(cs.status);
@@ -603,77 +588,87 @@ export async function renderHomeScreen(container, ctx) {
         : 0;
     const expectedPct = cs.N > 0 ? Math.min(100, Math.max(0, Math.round((cs.i * 100) / cs.N))) : 0;
 
-    blocks.push(
-      sectionCard({
-        title: 'Category budgets',
-        iconName: 'donut_large',
-        subtitle: `Budgeted total: ${fmt(cs.totalSpent)} of ${fmt(cs.limit)}`,
-        badge: summary.items.length,
-        action: el('a', { href: '#budget-edit', className: 'btn btn-secondary btn-sm' }, 'Manage'),
-        body: [
-          el(
-            'div',
-            { className: 'home-budget-summary' },
+    const catBudgetsSubpanel = el(
+      'div',
+      { className: 'home-cat-budgets-subpanel', 'aria-label': 'Category budgets this cycle' },
+      el(
+        'div',
+        { className: 'home-subpanel-header' },
+        el(
+          'div',
+          null,
+          el('div', { className: 'home-subpanel-title' }, 'Category budgets'),
+          el('div', { className: 'cycle-sub num' }, `Budgeted total: ${fmt(cs.totalSpent)} of ${fmt(cs.limit)}`)
+        ),
+        renderStatusChip(cs.status)
+      ),
+      el(
+        'div',
+        { className: 'progress-track', style: { marginBottom: '12px' } },
+        el('div', { className: `progress-fill is-${csMeta.tone}`, style: { width: `${csPct}%` } }),
+        cs.i > 0 && cs.i <= cs.N
+          ? el('div', { className: 'progress-marker', style: { left: `${expectedPct}%` }, title: `Expected by day ${cs.i}: ${fmt(cs.expected)}` })
+          : null
+      ),
+      el(
+        'div',
+        { className: 'home-budget-grid' },
+        summary.items.map((item) => {
+          const meta = statusMeta(item.status);
+          const pct = Math.min(100, Math.max(0, item.cyclePct));
+          return el(
+            'a',
+            { href: `#budget/${encodeURIComponent(item.budgetId)}`, className: 'budget-card' },
             el(
               'div',
-              { className: 'budget-card-meta' },
-              el('span', { className: 'num' }, cs.leftThisCycle >= 0 ? `${fmt(cs.leftThisCycle)} left` : `${fmt(Math.abs(cs.leftThisCycle))} over`),
-              renderStatusChip(cs.status)
+              { className: 'budget-card-head' },
+              el('span', { className: 'budget-card-name' }, icon(item.icon), el('span', null, item.name)),
+              renderStatusChip(item.status)
             ),
+            item.pacing === 'daily' && item.allowance !== null
+              ? el(
+                  'div',
+                  { className: 'budget-card-meta num' },
+                  el('span', null, `Today: ${fmtPlain(item.spentToday)} / ${fmtPlain(item.allowance)}`),
+                  el(
+                    'span',
+                    { style: { fontWeight: '600', color: item.leftToday < 0 ? 'var(--danger)' : 'var(--text)' } },
+                    item.leftToday >= 0 ? `${fmt(item.leftToday)} left` : `${fmt(Math.abs(item.leftToday))} over`
+                  )
+                )
+              : el('div', { className: 'budget-card-meta' }, el('span', null, 'Cycle-paced budget')),
             el(
               'div',
               { className: 'progress-track', style: { marginBottom: '6px' } },
-              el('div', { className: `progress-fill is-${csMeta.tone}`, style: { width: `${csPct}%` } }),
-              cs.i > 0 && cs.i <= cs.N
-                ? el('div', { className: 'progress-marker', style: { left: `${expectedPct}%` }, title: `Expected by day ${cs.i}: ${fmt(cs.expected)}` })
-                : null
+              el('div', { className: `progress-fill is-${meta.tone}`, style: { width: `${pct}%` } })
+            ),
+            el(
+              'div',
+              { className: 'budget-card-meta num', style: { marginBottom: '0' } },
+              el('span', null, `${fmt(item.totalSpent)} / ${fmt(item.limit)}`),
+              el('span', null, item.leftThisCycle >= 0 ? `${fmt(item.leftThisCycle)} left` : `${fmt(Math.abs(item.leftThisCycle))} over`)
             )
-          ),
-          el(
-            'div',
-            { className: 'home-budget-grid' },
-            summary.items.map((item) => {
-              const meta = statusMeta(item.status);
-              const pct = Math.min(100, Math.max(0, item.cyclePct));
-              return el(
-                'a',
-                { href: `#budget/${encodeURIComponent(item.budgetId)}`, className: 'budget-card' },
-                el(
-                  'div',
-                  { className: 'budget-card-head' },
-                  el('span', { className: 'budget-card-name' }, icon(item.icon), el('span', null, item.name)),
-                  renderStatusChip(item.status)
-                ),
-                item.pacing === 'daily' && item.allowance !== null
-                  ? el(
-                      'div',
-                      { className: 'budget-card-meta num' },
-                      el('span', null, `Today: ${fmtPlain(item.spentToday)} / ${fmtPlain(item.allowance)}`),
-                      el(
-                        'span',
-                        { style: { fontWeight: '600', color: item.leftToday < 0 ? 'var(--danger)' : 'var(--text)' } },
-                        item.leftToday >= 0 ? `${fmt(item.leftToday)} left` : `${fmt(Math.abs(item.leftToday))} over`
-                      )
-                    )
-                  : el('div', { className: 'budget-card-meta' }, el('span', null, 'Cycle-paced budget')),
-                el(
-                  'div',
-                  { className: 'progress-track', style: { marginBottom: '6px' } },
-                  el('div', { className: `progress-fill is-${meta.tone}`, style: { width: `${pct}%` } })
-                ),
-                el(
-                  'div',
-                  { className: 'budget-card-meta num', style: { marginBottom: '0' } },
-                  el('span', null, `${fmt(item.totalSpent)} / ${fmt(item.limit)}`),
-                  el('span', null, item.leftThisCycle >= 0 ? `${fmt(item.leftThisCycle)} left` : `${fmt(Math.abs(item.leftThisCycle))} over`)
-                )
-              );
-            })
-          ),
-        ],
-      })
+          );
+        })
+      )
     );
+
+    combinedBudgetsCard = sectionCard({
+      title: 'Budgets',
+      iconName: 'donut_large',
+      subtitle: `Today & category limits · ${cycle.rangeLabel}`,
+      badge: summary.items.length,
+      action: el('a', { href: '#budget-edit', className: 'btn btn-secondary btn-sm' }, 'Manage'),
+      body: [todaySubpanel, alertsBlock, catBudgetsSubpanel],
+      className: 'home-budgets-combined',
+    });
   }
+
+  const blocks = [
+    cycleHeader,
+    combinedBudgetsCard,
+    cycleLimitCard,
+  ];
 
   // e) Secondary Bento Grid: Not budgeted + Accounts
   const unbudgetedExpenseCats = categories.filter(
@@ -848,6 +843,9 @@ export async function renderHomeScreen(container, ctx) {
           ),
     })
   );
+
+  // Move Spending by Category Pie Chart to the bottom
+  blocks.push(pieCard);
 
   clear(container);
   const stack = el('div', { className: 'home-stack' }, blocks);

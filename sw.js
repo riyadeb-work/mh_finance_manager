@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'mh-wallet-v2-shell-v6';
+const CACHE_VERSION = 'mh-wallet-v2-shell-v7';
 
 const PRECACHE_ASSETS = [
   './',

@@ -1184,11 +1184,37 @@ body.has-fullscreen-sheet {
   text-align: right;
 }
 
+.heatmap-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.heatmap-weekday {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
 .heatmap-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 6px;
+}
+
+.heatmap-spacer {
+  min-height: 44px;
+}
+
+.heatmap-day-tag {
+  font-size: 0.64rem;
+  line-height: 1.1;
+  text-align: center;
 }
 
 .heatmap-cell {
@@ -1969,6 +1995,67 @@ body.has-fullscreen-sheet {
   margin-bottom: 12px;
 }
 
+.home-today-subpanel {
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+}
+
+.home-subpanel-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.home-subpanel-eyebrow .ms-icon {
+  font-size: 16px;
+}
+
+.home-inline-alerts {
+  margin: 12px 0 0;
+}
+
+.home-cat-budgets-subpanel {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.home-subpanel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.home-subpanel-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+@media (min-width: 720px) {
+  .home-pie-wrap-wide {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    align-items: start;
+    gap: 18px;
+  }
+
+  .home-pie-wrap-wide .home-pie-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px 16px;
+  }
+}
+
 .home-budget-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -2121,6 +2208,35 @@ body.has-fullscreen-sheet {
 
 .cat-arrange-row {
   transition: background 0.15s ease, opacity 0.15s ease;
+  align-items: center;
+  gap: 8px;
+}
+
+.cat-arrange-row .home-row-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+@media (max-width: 639px) {
+  .cat-arrange-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 10px 0;
+  }
+
+  .cat-arrange-row .cat-row-controls {
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  .cat-arrange-row .cat-row-controls .btn-icon {
+    min-width: 40px;
+    min-height: 36px;
+  }
 }
 
 .cat-arrange-row.is-dragging {

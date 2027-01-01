@@ -46,8 +46,17 @@ export async function renderRecordsScreen(container, ctx) {
     visibleCount: PAGE_SIZE,
   };
 
+  const cycleOptionsMap = new Map([[currentCycle.id, currentCycle]]);
+  for (const c of recentCycles) cycleOptionsMap.set(c.id, c);
+  for (const r of records) {
+    if (!isValidDateStr(r.date)) continue;
+    const rc = getCycleForDate(r.date, settings.cycleStartDay, settings.locale);
+    if (!cycleOptionsMap.has(rc.id)) cycleOptionsMap.set(rc.id, rc);
+  }
+  const availableCycles = [...cycleOptionsMap.values()].sort((a, b) => b.startDate.localeCompare(a.startDate));
+
   let selectionMode = false;
-  let selectMonthVal = today.slice(0, 7);
+  let selectCycleId = currentCycle.id;
   const selectedIds = new Set();
 
   // Collect all distinct tags for datalist
@@ -288,19 +297,24 @@ export async function renderRecordsScreen(container, ctx) {
     if (!selectionMode) return;
 
     const filtered = getFilteredRecords();
-    const monthMatches = records.filter((r) => r.date && r.date.startsWith(selectMonthVal));
+    const chosenCycle = availableCycles.find((c) => c.id === selectCycleId) || currentCycle;
+    const cycleMatches = records.filter((r) => r.date && r.date >= chosenCycle.startDate && r.date <= chosenCycle.endDate);
     const selCount = selectedIds.size;
 
-    const monthInput = el('input', {
-      type: 'month',
-      className: 'input num records-month-input',
-      value: selectMonthVal,
-      'aria-label': 'Month to select',
-      onChange: (e) => {
-        selectMonthVal = e.target.value;
-        renderSelectionBar();
+    const cycleSelect = el(
+      'select',
+      {
+        className: 'select records-month-input',
+        'aria-label': 'Billing cycle to select',
+        onChange: (e) => {
+          selectCycleId = e.target.value;
+          renderSelectionBar();
+        },
       },
-    });
+      availableCycles.map((c) =>
+        el('option', { value: c.id, selected: c.id === chosenCycle.id }, c.id === currentCycle.id ? `${c.label} (Current)` : c.label)
+      )
+    );
 
     selectionBar.appendChild(
       el(
@@ -327,21 +341,21 @@ export async function renderRecordsScreen(container, ctx) {
           el(
             'div',
             { className: 'records-month-select' },
-            monthInput,
+            cycleSelect,
             el(
               'button',
               {
                 type: 'button',
                 className: 'btn btn-secondary btn-sm',
-                disabled: !selectMonthVal || monthMatches.length === 0,
+                disabled: cycleMatches.length === 0,
                 onClick: () => {
-                  for (const r of monthMatches) selectedIds.add(r.id);
+                  for (const r of cycleMatches) selectedIds.add(r.id);
                   renderSelectionBar();
                   renderList();
-                  showToast(`Selected ${monthMatches.length} record${monthMatches.length === 1 ? '' : 's'} from ${selectMonthVal}.`);
+                  showToast(`Selected ${cycleMatches.length} record${cycleMatches.length === 1 ? '' : 's'} from ${chosenCycle.label}.`);
                 },
               },
-              `Select month (${monthMatches.length})`
+              `Select cycle (${cycleMatches.length})`
             )
           )
         ),
