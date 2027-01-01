@@ -87,7 +87,7 @@ function addBanner(id, message, { tone = 'info', actionLabel = null, onAction = 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker
-    .register('./sw.js', { scope: './' })
+    .register('./sw.js', { scope: './', updateViaCache: 'none' })
     .then((reg) => {
       const promptUpdate = (worker) => {
         if (!worker) return;
@@ -106,6 +106,14 @@ function registerServiceWorker() {
             promptUpdate(installing);
           }
         });
+      });
+
+      // Check for newly deployed SW immediately and whenever the user returns to the app
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          reg.update().catch(() => {});
+        }
       });
 
       let refreshing = false;

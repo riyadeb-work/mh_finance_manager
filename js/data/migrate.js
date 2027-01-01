@@ -13,7 +13,7 @@
  */
 
 import { isValidDateStr, parseDate, todayStr } from '../core/dates.js';
-import { toPaise } from '../core/money.js';
+import { normalizeCurrencyCode, toPaise } from '../core/money.js';
 import { DEFAULT_SETTINGS } from './defaults.js';
 import { nowIso } from './repo.js';
 
@@ -460,7 +460,7 @@ export function transformV1ToV2(v1, migrationDate = todayStr()) {
 
   const settings = {
     ...DEFAULT_SETTINGS,
-    currency: typeof v1.currency === 'string' && v1.currency.trim() ? v1.currency.trim() : DEFAULT_SETTINGS.currency,
+    currency: normalizeCurrencyCode(v1.currency),
     cycleStartDay,
     defaultAccountId: accounts[0]?.id || DEFAULT_SETTINGS.defaultAccountId,
   };

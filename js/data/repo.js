@@ -4,6 +4,7 @@
  * archive-only protection for accounts/categories with records, and derived balances.
  */
 
+import { normalizeCurrencyCode } from '../core/money.js';
 import { ENTITY_STORES } from './db.js';
 import {
   DEFAULT_ACCOUNTS,
@@ -439,12 +440,19 @@ export function createRepository(db) {
       if (!stored || stored.deletedAt) {
         return { ...DEFAULT_SETTINGS };
       }
-      return { ...DEFAULT_SETTINGS, ...stored };
+      return {
+        ...DEFAULT_SETTINGS,
+        ...stored,
+        currency: normalizeCurrencyCode(stored.currency),
+      };
     },
 
     async updateSettings(patch, opts = {}) {
       const current = await repo.getSettings();
-      return repo.save('settings', { ...current, ...patch, id: 'main' }, opts);
+      const nextPatch = patch && 'currency' in patch
+        ? { ...patch, currency: normalizeCurrencyCode(patch.currency) }
+        : patch;
+      return repo.save('settings', { ...current, ...nextPatch, id: 'main' }, opts);
     },
 
     async getMeta(key, fallback = null) {

@@ -7,6 +7,7 @@ import {
   floorToWholeRupee,
   formatCompactMoney,
   formatMoney,
+  normalizeCurrencyCode,
   parseMoneyInput,
   subPaise,
   sumPaise,
@@ -61,5 +62,14 @@ describe('money.js', () => {
     assert.equal(formatCompactMoney(15000000), '₹1.5L');
     assert.equal(formatCompactMoney(1250000000), '₹1.3Cr');
     assert.equal(formatCompactMoney(50000), '₹500');
+  });
+
+  it('normalizes legacy currency symbols like ₹ to valid ISO codes without throwing', () => {
+    assert.equal(normalizeCurrencyCode('₹'), 'INR');
+    assert.equal(normalizeCurrencyCode('Rs.'), 'INR');
+    assert.equal(normalizeCurrencyCode('usd'), 'USD');
+    assert.equal(normalizeCurrencyCode('invalid-code'), 'INR');
+    assert.equal(formatMoney(1500000, { currency: '₹' }), '₹15,000');
+    assert.equal(formatCompactMoney(1500000, { currency: '₹' }), '₹15k');
   });
 });

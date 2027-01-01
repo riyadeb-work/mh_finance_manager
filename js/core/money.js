@@ -158,10 +158,43 @@ export function floorDivToWholeRupee(paise, divisor) {
   return result === 0 ? 0 : result;
 }
 
+const CURRENCY_SYMBOL_MAP = {
+  '₹': 'INR',
+  rs: 'INR',
+  'rs.': 'INR',
+  inr: 'INR',
+  $: 'USD',
+  usd: 'USD',
+  '€': 'EUR',
+  eur: 'EUR',
+  '£': 'GBP',
+  gbp: 'GBP',
+  '¥': 'JPY',
+  jpy: 'JPY',
+};
+
+/**
+ * Normalizes legacy currency symbols (e.g. '₹', 'Rs.') or lowercase codes to an ISO 4217 code.
+ * Falls back to 'INR' if the value cannot be resolved to a valid 3-letter code.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeCurrencyCode(raw) {
+  if (typeof raw !== 'string') return DEFAULT_CURRENCY;
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_CURRENCY;
+  const mapped = CURRENCY_SYMBOL_MAP[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  const upper = trimmed.toUpperCase();
+  if (/^[A-Z]{3}$/.test(upper)) return upper;
+  return DEFAULT_CURRENCY;
+}
+
 const formatterCache = new Map();
 
 function getFormatter(locale, currency, minFrac, maxFrac, showSymbol) {
-  const key = `${locale}|${currency}|${minFrac}|${maxFrac}|${showSymbol}`;
+  const safeCurrency = normalizeCurrencyCode(currency);
+  const key = `${locale}|${safeCurrency}|${minFrac}|${maxFrac}|${showSymbol}`;
   let fmt = formatterCache.get(key);
   if (!fmt) {
     const opts = {
@@ -170,11 +203,16 @@ function getFormatter(locale, currency, minFrac, maxFrac, showSymbol) {
     };
     if (showSymbol) {
       opts.style = 'currency';
-      opts.currency = currency;
+      opts.currency = safeCurrency;
     } else {
       opts.style = 'decimal';
     }
-    fmt = new Intl.NumberFormat(locale, opts);
+    try {
+      fmt = new Intl.NumberFormat(locale, opts);
+    } catch {
+      opts.currency = DEFAULT_CURRENCY;
+      fmt = new Intl.NumberFormat(locale, opts);
+    }
     formatterCache.set(key, fmt);
   }
   return fmt;
@@ -239,7 +277,8 @@ export function formatCompactMoney(
   assertPaise(paise, 'paise');
   const sign = paise < 0 ? '-' : '';
   const absRupees = Math.abs(paise) / 100;
-  const prefix = symbol ? (currency === 'INR' ? '₹' : `${currency} `) : '';
+  const safeCurrency = normalizeCurrencyCode(currency);
+  const prefix = symbol ? (safeCurrency === 'INR' ? '₹' : `${safeCurrency} `) : '';
 
   if (locale.startsWith('en-IN')) {
     if (absRupees >= 1e7) {

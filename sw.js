@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'mh-wallet-v2-shell-v7';
+const CACHE_VERSION = 'mh-wallet-v2-shell-v8';
 
 const PRECACHE_ASSETS = [
   './',
@@ -80,12 +80,15 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Navigation requests: network-first with offline fallback to index.html
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_VERSION).then((c) => c.put('./index.html', copy));
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_VERSION).then((c) => c.put('./index.html', copy));
+          }
           return response;
         })
         .catch(() => caches.match('./index.html'))
@@ -93,16 +96,37 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Immutable vendored libraries, fonts, and app icons: cache-first for fast offline startup
+  const isImmutableAsset =
+    url.pathname.includes('/vendor/') || url.pathname.includes('/app-icons/');
+
+  if (isImmutableAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_VERSION).then((c) => c.put(request, copy));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // App code (.js, .css, .html, .webmanifest, firebase-config.js): network-first so deploys
+  // never mix fresh HTML with stale JS/CSS, falling back to cache when offline.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
         if (response.ok) {
           const copy = response.clone();
           caches.open(CACHE_VERSION).then((c) => c.put(request, copy));
         }
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(request))
   );
 });
