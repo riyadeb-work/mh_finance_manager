@@ -1,0 +1,4 @@
+name: mh-wallet-2
+recipe: lamp
+config:
+  webroot: .

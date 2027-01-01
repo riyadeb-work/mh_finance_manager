@@ -1,0 +1,38 @@
+/**
+ * More navigation hub linking to Accounts, Plan, Budgets, Rent, Categories, and Settings.
+ */
+
+import { clear, el, icon } from './dom.js';
+
+const MORE_ITEMS = [
+  { href: '#budget-edit', title: 'Budgets', sub: 'Limits, pacing & rollover', iconName: 'donut_large' },
+  { href: '#accounts', title: 'Accounts', sub: 'Banks, cash & credit cards', iconName: 'account_balance' },
+  { href: '#plan', title: 'Plan', sub: 'Bills, goals & debts', iconName: 'event_repeat' },
+  { href: '#rent', title: 'Rent & Lease', sub: 'Lease terms, HRA & quick log', iconName: 'home' },
+  { href: '#categories', title: 'Categories', sub: 'Needs, wants, savings & income', iconName: 'category' },
+  { href: '#settings', title: 'Settings', sub: 'Cycle, theme, backup & sync', iconName: 'settings' },
+];
+
+export async function renderMoreScreen(container) {
+  clear(container);
+  container.appendChild(
+    el(
+      'div',
+      null,
+      el('div', { className: 'page-header' }, el('h1', { className: 'page-title' }, 'More')),
+      el(
+        'div',
+        { className: 'more-grid' },
+        MORE_ITEMS.map((item) =>
+          el(
+            'a',
+            { href: item.href, className: 'more-tile' },
+            icon(item.iconName),
+            el('span', null, item.title),
+            el('span', { className: 'cycle-sub', style: { fontWeight: '400' } }, item.sub)
+          )
+        )
+      )
+    )
+  );
+}

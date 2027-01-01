@@ -1,0 +1,5 @@
+firebase-config.js
+*.backup.json
+records_import*.json
+.DS_Store
+node_modules/
