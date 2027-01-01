@@ -97,6 +97,112 @@ export function findLikelyDuplicateRecord(draft, records) {
 }
 
 /**
+ * Sorts categories by user-defined sortOrder (ascending), then name.
+ * @param {Array<object>} categories
+ * @returns {Array<object>}
+ */
+export function sortCategories(categories) {
+  return [...(categories || [])].sort((a, b) => {
+    const ao = Number.isFinite(a?.sortOrder) ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+    const bo = Number.isFinite(b?.sortOrder) ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+    if (ao !== bo) return ao - bo;
+    return String(a?.name || '').localeCompare(String(b?.name || ''));
+  });
+}
+
+/**
+ * Permanently deletes (soft-delete tombstone for sync) a category even if referenced by records.
+ * Reassigns referencing records, planned bills, and budget version categoryIds to reassignToId (or null).
+ * Returns snapshots so callers can offer an exact Undo action.
+ */
+export async function forceDeleteCategory(repo, id, { reassignToId = null, skipOutbox = false } = {}) {
+  const existing = await repo.getById('categories', id);
+  if (!existing) return null;
+
+  const targetId = reassignToId && reassignToId !== id ? reassignToId : null;
+  const allRecords = await repo.db.getAll('records');
+  const matchingRecords = allRecords.filter((r) => r.categoryId === id);
+  const previousRecords = matchingRecords.map((r) => structuredClone(r));
+  if (matchingRecords.length > 0) {
+    await repo.saveMany(
+      'records',
+      matchingRecords.map((r) => ({ ...r, categoryId: targetId })),
+      { skipOutbox }
+    );
+  }
+
+  const allPlanned = await repo.db.getAll('planned');
+  const matchingPlanned = allPlanned.filter((p) => p.categoryId === id);
+  const previousPlanned = matchingPlanned.map((p) => structuredClone(p));
+  if (matchingPlanned.length > 0) {
+    await repo.saveMany(
+      'planned',
+      matchingPlanned.map((p) => ({ ...p, categoryId: targetId })),
+      { skipOutbox }
+    );
+  }
+
+  const allBudgets = await repo.db.getAll('budgets');
+  const matchingBudgets = allBudgets.filter((b) =>
+    Array.isArray(b.versions) && b.versions.some((v) => Array.isArray(v.categoryIds) && v.categoryIds.includes(id))
+  );
+  const previousBudgets = matchingBudgets.map((b) => structuredClone(b));
+  if (matchingBudgets.length > 0) {
+    const updatedBudgets = matchingBudgets.map((b) => ({
+      ...b,
+      versions: b.versions.map((v) => {
+        if (!Array.isArray(v.categoryIds) || !v.categoryIds.includes(id)) return v;
+        const nextIds = [];
+        for (const cid of v.categoryIds) {
+          const mapped = cid === id ? targetId : cid;
+          if (mapped && !nextIds.includes(mapped)) nextIds.push(mapped);
+        }
+        return { ...v, categoryIds: nextIds };
+      }),
+    }));
+    await repo.saveMany('budgets', updatedBudgets, { skipOutbox });
+  }
+
+  const ts = nowIso();
+  const tombstone = {
+    ...existing,
+    updatedAt: ts,
+    deletedAt: ts,
+  };
+  const ops = [{ type: 'put', store: 'categories', value: tombstone }];
+  if (!skipOutbox) {
+    ops.push({ type: 'put', store: 'outbox', value: outboxEntry('categories', tombstone, ts) });
+  }
+  await repo.db.batch(ops);
+
+  return {
+    deleted: tombstone,
+    reassignedRecordsCount: matchingRecords.filter((r) => !r.deletedAt).length,
+    previousRecords,
+    previousPlanned,
+    previousBudgets,
+  };
+}
+
+/**
+ * Clears all entity stores and outbox, resets sync/backup metadata, and re-seeds fresh defaults.
+ * Preserves device-only preferences (theme, PIN, autoSyncEnabled, cloudAuthExpected).
+ * @param {object} repo
+ */
+export async function factoryResetLocal(repo) {
+  for (const store of ENTITY_STORES) {
+    await repo.db.clear(store);
+  }
+  await repo.db.clear('outbox');
+  await repo.setMeta('lastSyncAt', null);
+  await repo.setMeta('lastBackupAt', null);
+  await repo.setMeta('lastUsedAccountId', null);
+  await repo.setMeta('seededAt', null);
+  await repo.seedIfEmpty();
+  return { ok: true, resetAt: nowIso() };
+}
+
+/**
  * Creates a repository instance bound to a database wrapper from js/data/db.js.
  * @param {object} db
  */

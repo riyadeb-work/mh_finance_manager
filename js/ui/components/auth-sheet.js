@@ -40,12 +40,12 @@ function formatSyncTime(iso) {
  * @param {object} cloudState
  */
 export function syncStatusMeta(cloudState = {}) {
-  const { user, status, lastSyncAt, projectId } = cloudState;
+  const { user, status, lastSyncAt, projectId, autoSyncEnabled = true } = cloudState;
   const timeStr = formatSyncTime(lastSyncAt);
 
   if (!user) {
     return {
-      label: projectId ? 'Sign in to sync' : 'Offline mode',
+      label: projectId ? 'Cloud sync & backup' : 'Offline mode',
       dotClass: 'is-idle',
       iconName: 'cloud_off',
       spinning: false,
@@ -66,19 +66,25 @@ export function syncStatusMeta(cloudState = {}) {
       };
     case 'synced':
       return {
-        label: timeStr ? `Synced (${timeStr})` : 'Synced',
+        label: autoSyncEnabled
+          ? (timeStr ? `Synced (${timeStr})` : 'Synced')
+          : 'Synced · Auto off',
         dotClass: 'is-ok',
         iconName: 'cloud_done',
         spinning: false,
-        detail: timeStr ? `Last synced at ${timeStr}` : 'All changes synced',
+        detail: timeStr
+          ? `Last synced at ${timeStr}${autoSyncEnabled ? '' : ' · Auto-sync is off'}`
+          : `All changes synced${autoSyncEnabled ? '' : ' · Auto-sync is off'}`,
       };
     case 'unsaved':
       return {
-        label: 'Unsynced edits',
+        label: autoSyncEnabled ? 'Unsynced edits' : 'Unsynced · Auto off',
         dotClass: 'is-warn',
         iconName: 'cloud_upload',
         spinning: false,
-        detail: 'Unsaved local changes — tap Sync All Now',
+        detail: autoSyncEnabled
+          ? 'Unsaved local changes — tap Sync All Now'
+          : 'Auto-sync is off — tap Sync All Now to upload',
       };
     case 'error':
       return {
@@ -90,7 +96,7 @@ export function syncStatusMeta(cloudState = {}) {
       };
     default:
       return {
-        label: 'Cloud sync ready',
+        label: autoSyncEnabled ? 'Cloud sync ready' : 'Auto-sync off',
         dotClass: 'is-ok',
         iconName: 'sync',
         spinning: false,
@@ -123,7 +129,7 @@ export function renderAccountSummaryCard(cloudState, onClick, extraClass = '') {
     el(
       'span',
       { className: 'profile-meta' },
-      el('span', { className: 'profile-name' }, profile ? profile.name : 'Local Guest'),
+      el('span', { className: 'profile-name' }, profile ? profile.name : 'Sign in / Sign up'),
       el(
         'span',
         { className: 'profile-status' },
@@ -159,6 +165,7 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
   let draftPassword = '';
   let syncBtn = null;
   let syncStatusEl = null;
+  let autoSyncCheckbox = null;
 
   function setAlert(message, tone = 'info') {
     if (!message) {
@@ -214,18 +221,49 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
   async function handleSignedIn(user, sourceLabel) {
     await cloud.onAuthSuccess(user);
     draftPassword = '';
-    try {
-      const r = await cloud.syncNow();
-      const msg = `${sourceLabel} Synced (pushed ${r.pushedCount}, pulled ${r.pulledCount}).`;
+    if (cloud.getState().autoSyncEnabled) {
+      try {
+        const r = await cloud.syncNow();
+        const msg = `${sourceLabel} Synced (pushed ${r.pushedCount}, pulled ${r.pulledCount}).`;
+        setAlert(msg, 'ok');
+        showToast(msg);
+      } catch (err) {
+        const msg = `${sourceLabel} Sync pending: ${formatSyncError(err)}`;
+        setAlert(msg, 'danger');
+        showToast(msg);
+      }
+    } else {
+      const msg = `${sourceLabel} Auto-sync is off — tap Sync All Now when ready.`;
       setAlert(msg, 'ok');
-      showToast(msg);
-    } catch (err) {
-      const msg = `${sourceLabel} Sync pending: ${formatSyncError(err)}`;
-      setAlert(msg, 'danger');
       showToast(msg);
     }
     await notifyChanged();
     if (typeof rerender === 'function') await rerender();
+  }
+
+  function makeAutoSyncRow(state) {
+    autoSyncCheckbox = el('input', {
+      type: 'checkbox',
+      className: 'toggle-switch',
+      checked: state.autoSyncEnabled !== false,
+      'aria-label': 'Auto-sync changes to cloud',
+      onChange: async (e) => {
+        const enabled = e.target.checked;
+        await cloud.setAutoSync(enabled);
+        showToast(enabled ? 'Auto-sync turned on.' : 'Auto-sync turned off (manual sync only).');
+      },
+    });
+    return el(
+      'label',
+      { className: 'toggle-row' },
+      el(
+        'span',
+        null,
+        el('strong', { style: { display: 'block', fontSize: '0.86rem' } }, 'Auto-sync'),
+        el('span', { className: 'cycle-sub' }, 'Sync edits automatically when online. Local imports never auto-sync.')
+      ),
+      autoSyncCheckbox
+    );
   }
 
   function renderLoggedOut(state) {
@@ -332,6 +370,7 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
     body.appendChild(googleBtn);
     body.appendChild(el('div', { className: 'auth-divider' }, 'Or Email / Password'));
     body.appendChild(form);
+    body.appendChild(makeAutoSyncRow(state));
     if (!state.projectId) {
       setAlert('Missing firebase-config.js. Add your Firebase credentials to enable sign-in.', 'danger');
     }
@@ -485,6 +524,7 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
         )
       )
     );
+    body.appendChild(makeAutoSyncRow(state));
     body.appendChild(syncBtn);
     body.appendChild(el('div', { className: 'auth-actions-grid' }, forcePushBtn, forcePullBtn));
     body.appendChild(signOutBtn);
@@ -493,6 +533,9 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
 
   function applyState(state) {
     updateProjectText(state);
+    if (autoSyncCheckbox) {
+      autoSyncCheckbox.checked = state.autoSyncEnabled !== false;
+    }
     const nextUid = state.user?.uid || '';
     if (nextUid !== renderedUid) {
       renderedUid = nextUid;

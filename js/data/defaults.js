@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   warnPct: 80,
   paceTolerancePct: 10,
   defaultAccountId: DEFAULT_ACCOUNT_ID,
+  monthlyCycleLimit: 0,
 });
 
 export const DEFAULT_ACCOUNTS = Object.freeze([

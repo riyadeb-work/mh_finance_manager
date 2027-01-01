@@ -4,7 +4,10 @@ import { createMemoryDatabase } from '../js/data/db.js';
 import {
   computeAccountBalance,
   createRepository,
+  factoryResetLocal,
   findLikelyDuplicateRecord,
+  forceDeleteCategory,
+  sortCategories,
 } from '../js/data/repo.js';
 import {
   UNCATEGORISED_EXPENSE_ID,
@@ -153,6 +156,63 @@ describe('repo.js & db.js', () => {
       allRecs
     );
     assert.equal(dup.id, r1.id);
+  });
+
+  it('sorts categories by sortOrder with name tie-breaker and resets locally without losing device prefs', async () => {
+    const sorted = sortCategories([
+      { id: 'c3', name: 'Travel' },
+      { id: 'c1', name: 'Rent', sortOrder: 1 },
+      { id: 'c2', name: 'Food', sortOrder: 0 },
+      { id: 'c4', name: 'Bills' },
+    ]);
+    assert.deepEqual(sorted.map((c) => c.id), ['c2', 'c1', 'c4', 'c3']);
+
+    const repo = createRepository(createMemoryDatabase());
+    await repo.seedIfEmpty();
+    await repo.setMeta('theme', 'dark');
+    await repo.setMeta('autoSyncEnabled', false);
+    await repo.updateSettings({ monthlyCycleLimit: toPaise(50000), cycleStartDay: 10 });
+    await repo.save('records', {
+      type: 'expense',
+      amount: toPaise(1200),
+      accountId: 'acc-cash',
+      categoryId: 'cat-food',
+      date: '2026-04-01',
+    });
+
+    await factoryResetLocal(repo);
+    assert.equal((await repo.list('records')).length, 0);
+    assert.equal((await repo.list('accounts')).length, 1);
+    assert.equal((await repo.getOutbox()).length, 0);
+    const s = await repo.getSettings();
+    assert.equal(s.cycleStartDay, 1);
+    assert.equal(s.monthlyCycleLimit, 0);
+    assert.equal(await repo.getMeta('theme'), 'dark');
+    assert.equal(await repo.getMeta('autoSyncEnabled'), false);
+  });
+
+  it('forceDeleteCategory deletes unused and referenced categories with reassignment and budget cleanup', async () => {
+    const repo = createRepository(createMemoryDatabase());
+    await repo.save('categories', { id: 'c-food', name: 'Food', type: 'expense', group: 'needs', icon: 'restaurant', color: '#000', archived: false });
+    await repo.save('categories', { id: 'c-other', name: 'Other', type: 'expense', group: 'wants', icon: 'label', color: '#000', archived: false });
+    await repo.save('categories', { id: 'c-unused', name: 'Unused', type: 'expense', group: 'wants', icon: 'label', color: '#000', archived: false });
+
+    await repo.save('records', { id: 'r1', type: 'expense', amount: toPaise(200), accountId: 'acc-cash', categoryId: 'c-food', date: '2026-04-01' });
+    await repo.save('planned', { id: 'p1', title: 'Tiffin', amount: toPaise(100), dueDate: '2026-04-05', accountId: 'acc-cash', categoryId: 'c-food', recurrence: 'monthly', status: 'pending' });
+    await repo.save('budgets', { id: 'b1', name: 'Dining', order: 0, versions: [{ effectiveFrom: '2026-04-01', categoryIds: ['c-food'], mode: 'monthly', amount: toPaise(5000), pacing: 'cycle', rollover: 'none' }] });
+
+    const unusedRes = await forceDeleteCategory(repo, 'c-unused');
+    assert.ok(unusedRes.deleted.deletedAt);
+    assert.equal((await repo.list('categories')).some((c) => c.id === 'c-unused'), false);
+
+    const refRes = await forceDeleteCategory(repo, 'c-food', { reassignToId: 'c-other' });
+    assert.ok(refRes.deleted.deletedAt);
+    assert.equal(refRes.reassignedRecordsCount, 1);
+    assert.equal((await repo.getById('records', 'r1')).categoryId, 'c-other');
+    assert.equal((await repo.getById('planned', 'p1')).categoryId, 'c-other');
+    assert.deepEqual((await repo.getById('budgets', 'b1')).versions[0].categoryIds, ['c-other']);
+    assert.equal((await repo.list('categories')).some((c) => c.id === 'c-food'), false);
+    assert.equal((await repo.getOutbox()).some((o) => o.key === 'categories/c-food'), true);
   });
 });
 

@@ -18,6 +18,20 @@
 <body>
   <div id="banner-region" class="banner-region" aria-live="polite"></div>
 
+  <header class="mobile-topbar" aria-label="App header">
+    <a href="#home" class="mobile-brand">
+      <img src="./app-icons/icon-192.png" alt="" width="28" height="28">
+      <span>MH Wallet</span>
+    </a>
+    <button type="button" class="mobile-auth-btn" id="mobile-auth-btn" aria-label="Sign in or manage account">
+      <span class="mobile-auth-avatar" id="mobile-auth-avatar" aria-hidden="true">
+        <span class="ms-icon">person</span>
+      </span>
+      <span class="mobile-auth-label" id="mobile-auth-label">Sign in</span>
+      <span class="status-dot is-idle" id="mobile-auth-dot" aria-hidden="true"></span>
+    </button>
+  </header>
+
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div class="sidebar-brand">
@@ -30,10 +44,10 @@
           <span class="ms-icon">person</span>
         </span>
         <span class="profile-meta">
-          <span class="profile-name" id="sidebar-user-name">Local Guest</span>
+          <span class="profile-name" id="sidebar-user-name">Sign in / Sign up</span>
           <span class="profile-status" id="sidebar-sync-status">
             <span class="status-dot is-idle" aria-hidden="true"></span>
-            <span id="sidebar-sync-text">Sign in to sync</span>
+            <span id="sidebar-sync-text">Cloud sync &amp; backup</span>
           </span>
         </span>
         <span class="ms-icon profile-chevron" aria-hidden="true">chevron_right</span>

@@ -11,6 +11,7 @@ import { formatDisplayDate, isValidDateStr, todayStr } from '../core/dates.js';
 import { formatMoney, parseMoneyInput } from '../core/money.js';
 import { clear, el, icon } from './dom.js';
 import { openAddRecordSheet } from './components/add-sheet.js';
+import { openConfirmDialog } from './components/dialog.js';
 import { showToast } from './components/toast.js';
 
 const PAGE_SIZE = 40;
@@ -45,11 +46,16 @@ export async function renderRecordsScreen(container, ctx) {
     visibleCount: PAGE_SIZE,
   };
 
+  let selectionMode = false;
+  let selectMonthVal = today.slice(0, 7);
+  const selectedIds = new Set();
+
   // Collect all distinct tags for datalist
   const allTags = [...new Set(records.flatMap((r) => r.tags || []))].sort();
 
   const listRoot = el('div');
   const filterPanel = el('div');
+  const selectionBar = el('div');
   const summaryBar = el('div', { style: { fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '10px' } });
 
   function getFilteredRecords() {
@@ -277,6 +283,130 @@ export async function renderRecordsScreen(container, ctx) {
     filterPanel.appendChild(card);
   }
 
+  function renderSelectionBar() {
+    clear(selectionBar);
+    if (!selectionMode) return;
+
+    const filtered = getFilteredRecords();
+    const monthMatches = records.filter((r) => r.date && r.date.startsWith(selectMonthVal));
+    const selCount = selectedIds.size;
+
+    const monthInput = el('input', {
+      type: 'month',
+      className: 'input num records-month-input',
+      value: selectMonthVal,
+      'aria-label': 'Month to select',
+      onChange: (e) => {
+        selectMonthVal = e.target.value;
+        renderSelectionBar();
+      },
+    });
+
+    selectionBar.appendChild(
+      el(
+        'div',
+        { className: 'card records-select-bar' },
+        el(
+          'div',
+          { className: 'records-select-row' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-secondary btn-sm',
+              disabled: filtered.length === 0,
+              onClick: () => {
+                for (const r of filtered) selectedIds.add(r.id);
+                renderSelectionBar();
+                renderList();
+                showToast(`Selected ${selectedIds.size} record${selectedIds.size === 1 ? '' : 's'}.`);
+              },
+            },
+            `Select all (${filtered.length})`
+          ),
+          el(
+            'div',
+            { className: 'records-month-select' },
+            monthInput,
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-secondary btn-sm',
+                disabled: !selectMonthVal || monthMatches.length === 0,
+                onClick: () => {
+                  for (const r of monthMatches) selectedIds.add(r.id);
+                  renderSelectionBar();
+                  renderList();
+                  showToast(`Selected ${monthMatches.length} record${monthMatches.length === 1 ? '' : 's'} from ${selectMonthVal}.`);
+                },
+              },
+              `Select month (${monthMatches.length})`
+            )
+          )
+        ),
+        el(
+          'div',
+          { className: 'records-select-row records-select-actions' },
+          el('span', { className: 'cycle-sub num' }, `${selCount} selected`),
+          el(
+            'div',
+            { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-ghost btn-sm',
+                disabled: selCount === 0,
+                onClick: () => {
+                  selectedIds.clear();
+                  renderSelectionBar();
+                  renderList();
+                },
+              },
+              'Clear'
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-danger btn-sm',
+                disabled: selCount === 0,
+                onClick: async () => {
+                  const ids = [...selectedIds];
+                  const ok = await openConfirmDialog({
+                    title: `Delete ${ids.length} selected record${ids.length === 1 ? '' : 's'}?`,
+                    message: 'They will be removed from your ledger and budgets. You can undo right after deleting.',
+                    confirmLabel: `Delete (${ids.length})`,
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  for (const id of ids) {
+                    await repo.softDelete('records', id);
+                  }
+                  selectedIds.clear();
+                  selectionMode = false;
+                  await ctx.rerender();
+                  showToast(`Deleted ${ids.length} record${ids.length === 1 ? '' : 's'}.`, {
+                    durationMs: 8000,
+                    onUndo: async () => {
+                      for (const id of ids) {
+                        await repo.restore('records', id);
+                      }
+                      await ctx.rerender();
+                    },
+                  });
+                },
+              },
+              icon('delete'),
+              `Delete (${selCount})`
+            )
+          )
+        )
+      )
+    );
+  }
+
   function renderList() {
     clear(listRoot);
     const filtered = getFilteredRecords();
@@ -333,6 +463,7 @@ export async function renderRecordsScreen(container, ctx) {
           ? `Today · ${formatDisplayDate(dateStr, settings.locale, { day: 'numeric', month: 'short' })}`
           : formatDisplayDate(dateStr, settings.locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
+      const allDaySelected = selectionMode && dayRecords.length > 0 && dayRecords.every((r) => selectedIds.has(r.id));
       const rows = dayRecords.map((rec) => {
         const cat = categoryMap.get(rec.categoryId);
         const acc = accountMap.get(rec.accountId);
@@ -351,10 +482,36 @@ export async function renderRecordsScreen(container, ctx) {
 
         const prefix = rec.type === 'expense' ? '-' : rec.type === 'income' || rec.type === 'refund' ? '+' : '';
         const amountText = `${prefix}${formatMoney(rec.amount, settings)}`;
+        const isSelected = selectedIds.has(rec.id);
 
         return el(
           'div',
-          { className: 'record-row' },
+          {
+            className: `record-row ${selectionMode ? 'is-selectable' : ''} ${isSelected ? 'is-selected' : ''}`,
+            onClick: selectionMode
+              ? (e) => {
+                  if (e.target.closest('button, input')) return;
+                  if (selectedIds.has(rec.id)) selectedIds.delete(rec.id);
+                  else selectedIds.add(rec.id);
+                  renderSelectionBar();
+                  renderList();
+                }
+              : null,
+          },
+          selectionMode
+            ? el('input', {
+                type: 'checkbox',
+                className: 'record-checkbox',
+                checked: isSelected,
+                'aria-label': `Select ${title} ${amountText}`,
+                onChange: (e) => {
+                  if (e.target.checked) selectedIds.add(rec.id);
+                  else selectedIds.delete(rec.id);
+                  renderSelectionBar();
+                  renderList();
+                },
+              })
+            : null,
           el('div', { className: 'record-icon' }, icon(rec.type === 'transfer' ? 'swap_horiz' : cat?.icon || 'receipt_long')),
           el(
             'div',
@@ -423,7 +580,27 @@ export async function renderRecordsScreen(container, ctx) {
           el(
             'div',
             { className: 'day-header' },
-            el('span', null, dayLabel),
+            el(
+              'label',
+              { className: selectionMode ? 'day-header-label' : '' },
+              selectionMode
+                ? el('input', {
+                    type: 'checkbox',
+                    className: 'record-checkbox',
+                    checked: allDaySelected,
+                    'aria-label': `Select all records on ${dayLabel}`,
+                    onChange: (e) => {
+                      for (const r of dayRecords) {
+                        if (e.target.checked) selectedIds.add(r.id);
+                        else selectedIds.delete(r.id);
+                      }
+                      renderSelectionBar();
+                      renderList();
+                    },
+                  })
+                : null,
+              el('span', null, dayLabel)
+            ),
             el('span', { className: 'num' }, dayNetExpense !== 0 ? formatMoney(dayNetExpense, settings) : '')
           ),
           el('div', { className: 'record-list' }, rows)
@@ -453,6 +630,24 @@ export async function renderRecordsScreen(container, ctx) {
     }
   }
 
+  const selectToggleBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-secondary btn-sm',
+      'aria-pressed': 'false',
+      onClick: () => {
+        selectionMode = !selectionMode;
+        if (!selectionMode) selectedIds.clear();
+        selectToggleBtn.setAttribute('aria-pressed', String(selectionMode));
+        selectToggleBtn.textContent = selectionMode ? 'Done' : 'Select';
+        renderSelectionBar();
+        renderList();
+      },
+    },
+    'Select'
+  );
+
   const searchInput = el('input', {
     type: 'search',
     className: 'input',
@@ -461,6 +656,7 @@ export async function renderRecordsScreen(container, ctx) {
     onInput: (e) => {
       filters.search = e.target.value;
       filters.visibleCount = PAGE_SIZE;
+      renderSelectionBar();
       renderList();
     },
   });
@@ -491,14 +687,19 @@ export async function renderRecordsScreen(container, ctx) {
         { className: 'page-header' },
         el('h1', { className: 'page-title' }, 'Records'),
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            onClick: () => openAddRecordSheet({ repo, onSaved: () => ctx.rerender() }),
-          },
-          icon('add'),
-          'Add'
+          'div',
+          { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+          selectToggleBtn,
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-primary btn-sm',
+              onClick: () => openAddRecordSheet({ repo, onSaved: () => ctx.rerender() }),
+            },
+            icon('add'),
+            'Add'
+          )
         )
       ),
       el(
@@ -508,6 +709,7 @@ export async function renderRecordsScreen(container, ctx) {
         filterToggleBtn
       ),
       filterPanel,
+      selectionBar,
       summaryBar,
       listRoot
     )

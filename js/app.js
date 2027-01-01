@@ -5,12 +5,12 @@
 
 import { openDatabase } from './data/db.js';
 import { createRepository } from './data/repo.js';
-import { detectV1LocalStorage, migrateV1Data } from './data/migrate.js';
 import {
   formatCloudUser,
   loadFirebaseConfig,
   restoreAuthSession,
   runCloudSync,
+  runCloudWipe,
   runForcePull,
   runForcePush,
   signOutCloud,
@@ -147,31 +147,6 @@ async function checkStorageAndBackupReminder(repo) {
   }
 }
 
-async function checkLegacyV1Data(repo, rerender) {
-  const alreadyMigrated = await repo.getMeta('v1MigratedAt');
-  if (alreadyMigrated) return;
-  const found = detectV1LocalStorage();
-  if (!found) return;
-
-  addBanner(
-    'v1-migrate-banner',
-    `Found MH Wallet v1 data (${found.data.records?.length || 0} records). Import without changing v1 data?`,
-    {
-      actionLabel: 'Import v1',
-      onAction: async () => {
-        try {
-          const res = await migrateV1Data(repo, found.data, { mode: 'merge' });
-          document.getElementById('v1-migrate-banner')?.remove();
-          showToast(`Imported ${res.report.migratedRecordCount} v1 records.`);
-          await rerender();
-        } catch (err) {
-          showToast(`Migration failed: ${err.message}`);
-        }
-      },
-    }
-  );
-}
-
 async function enforceAppLock(repo) {
   const storedHash = await repo.getMeta('appLockPinHash', null);
   if (!storedHash) return;
@@ -242,16 +217,22 @@ async function boot() {
   const sidebarAvatar = document.getElementById('sidebar-avatar');
   const sidebarUserName = document.getElementById('sidebar-user-name');
   const sidebarSyncStatus = document.getElementById('sidebar-sync-status');
+  const mobileAuthBtn = document.getElementById('mobile-auth-btn');
+  const mobileAuthAvatar = document.getElementById('mobile-auth-avatar');
+  const mobileAuthLabel = document.getElementById('mobile-auth-label');
+  const mobileAuthDot = document.getElementById('mobile-auth-dot');
 
-  const [initialLastSyncAt, initialOutbox, firebaseConfig] = await Promise.all([
+  const [initialLastSyncAt, initialOutbox, initialAutoSync, firebaseConfig] = await Promise.all([
     repo.getMeta('lastSyncAt', null),
     repo.getOutbox(),
+    repo.getMeta('autoSyncEnabled', true),
     loadFirebaseConfig(),
   ]);
 
   let currentParsed = { route: 'home', param: null, query: new URLSearchParams() };
   let syncTimer = null;
   let isSyncing = false;
+  let suppressAutoSyncDepth = 0;
   let lastAuthUid = '';
 
   const cloudListeners = new Set();
@@ -260,6 +241,7 @@ async function boot() {
     projectId: firebaseConfig?.projectId || null,
     lastSyncAt: initialLastSyncAt,
     hasUnsavedChanges: initialOutbox.length > 0,
+    autoSyncEnabled: initialAutoSync !== false,
     status: 'signed_out',
   };
 
@@ -268,20 +250,33 @@ async function boot() {
   }
 
   function updateSidebarAuthUI() {
-    if (!sidebarAvatar || !sidebarUserName || !sidebarSyncStatus) return;
     const profile = formatCloudUser(cloudState.user);
     const meta = syncStatusMeta(cloudState);
-    clear(sidebarAvatar);
-    if (profile) {
-      sidebarAvatar.textContent = profile.initial;
-      sidebarUserName.textContent = profile.name;
-    } else {
-      sidebarAvatar.appendChild(icon('person'));
-      sidebarUserName.textContent = 'Local Guest';
+    if (sidebarAvatar && sidebarUserName && sidebarSyncStatus) {
+      clear(sidebarAvatar);
+      if (profile) {
+        sidebarAvatar.textContent = profile.initial;
+        sidebarUserName.textContent = profile.name;
+      } else {
+        sidebarAvatar.appendChild(icon('person'));
+        sidebarUserName.textContent = 'Sign in / Sign up';
+      }
+      clear(sidebarSyncStatus);
+      sidebarSyncStatus.appendChild(el('span', { className: `status-dot ${meta.dotClass}`, 'aria-hidden': 'true' }));
+      sidebarSyncStatus.appendChild(el('span', null, meta.label));
     }
-    clear(sidebarSyncStatus);
-    sidebarSyncStatus.appendChild(el('span', { className: `status-dot ${meta.dotClass}`, 'aria-hidden': 'true' }));
-    sidebarSyncStatus.appendChild(el('span', null, meta.label));
+
+    if (mobileAuthAvatar && mobileAuthLabel && mobileAuthDot) {
+      clear(mobileAuthAvatar);
+      if (profile) {
+        mobileAuthAvatar.textContent = profile.initial;
+        mobileAuthLabel.textContent = profile.name;
+      } else {
+        mobileAuthAvatar.appendChild(icon('login'));
+        mobileAuthLabel.textContent = 'Sign in';
+      }
+      mobileAuthDot.className = `status-dot ${meta.dotClass}`;
+    }
   }
 
   function notifyCloudListeners() {
@@ -379,7 +374,52 @@ async function boot() {
         notifyCloudListeners();
       }
     },
+    async setAutoSync(enabled) {
+      const next = Boolean(enabled);
+      cloudState.autoSyncEnabled = next;
+      if (!next && syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      await repo.setMeta('autoSyncEnabled', next);
+      await refreshCloudOutboxState();
+    },
+    async runWithoutAutoSync(fn) {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      suppressAutoSyncDepth += 1;
+      try {
+        return await fn();
+      } finally {
+        suppressAutoSyncDepth = Math.max(0, suppressAutoSyncDepth - 1);
+        await refreshCloudOutboxState();
+      }
+    },
+    async resetCloud() {
+      isSyncing = true;
+      cloudState.status = 'syncing';
+      notifyCloudListeners();
+      try {
+        const res = await runCloudWipe();
+        cloudState.lastSyncAt = null;
+        cloudState.hasUnsavedChanges = false;
+        cloudState.status = 'ready';
+        return res;
+      } catch (err) {
+        cloudState.status = cloudState.user ? 'error' : 'signed_out';
+        throw err;
+      } finally {
+        isSyncing = false;
+        notifyCloudListeners();
+      }
+    },
     async signOut() {
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
       await repo.setMeta('cloudAuthExpected', false);
       await signOutCloud();
       cloudState.user = null;
@@ -408,13 +448,18 @@ async function boot() {
   if (sidebarAuthBtn) {
     sidebarAuthBtn.addEventListener('click', () => cloud.openAuth());
   }
+  if (mobileAuthBtn) {
+    mobileAuthBtn.addEventListener('click', () => cloud.openAuth());
+  }
 
   function scheduleAutoSync() {
-    if (!navigator.onLine || isSyncing) return;
+    if (!navigator.onLine || isSyncing || !cloudState.autoSyncEnabled || suppressAutoSyncDepth > 0) return;
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
       try {
-        if (cloudState.user && !isSyncing) await runCloudSyncWithState();
+        if (cloudState.user && !isSyncing && cloudState.autoSyncEnabled && suppressAutoSyncDepth === 0) {
+          await runCloudSyncWithState();
+        }
       } catch {
         // Silent auto-sync failure; user can retry manually in Account / Settings
       }
@@ -423,13 +468,16 @@ async function boot() {
 
   repo.subscribe(({ collection }) => {
     if (collection === 'meta' || isSyncing) return;
+    const skipAuto = suppressAutoSyncDepth > 0;
     refreshCloudOutboxState().then(() => {
-      if (cloudState.hasUnsavedChanges) scheduleAutoSync();
+      if (!skipAuto && cloudState.hasUnsavedChanges) scheduleAutoSync();
     });
   });
 
   window.addEventListener('online', () => {
-    if (cloudState.user && cloudState.hasUnsavedChanges) scheduleAutoSync();
+    if (cloudState.user && cloudState.hasUnsavedChanges && cloudState.autoSyncEnabled) {
+      scheduleAutoSync();
+    }
   });
 
   const rerender = async () => {
@@ -565,7 +613,6 @@ async function boot() {
 
   registerServiceWorker();
   checkStorageAndBackupReminder(repo);
-  checkLegacyV1Data(repo, rerender);
 
   const authExpected = await repo.getMeta('cloudAuthExpected', false);
   if (authExpected && firebaseConfig && navigator.onLine) {

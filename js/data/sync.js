@@ -372,3 +372,25 @@ export async function runForcePull(repo, opts) {
   const adapter = buildFirestoreAdapter(rt, user.uid);
   return forcePullWithAdapter(repo, adapter, opts);
 }
+
+/**
+ * Deletes every document under users/{uid}/{collection} for all entity stores in Firestore.
+ * Used exclusively by explicit "Reset device & cloud" factory reset.
+ */
+export async function runCloudWipe() {
+  const rt = await loadFirebaseRuntime();
+  const user = rt.auth.currentUser;
+  if (!user) throw new Error('Sign in first.');
+  const { db, fsMod } = rt;
+  let deletedCount = 0;
+
+  for (const collectionName of ENTITY_STORES) {
+    const colRef = fsMod.collection(db, 'users', user.uid, collectionName);
+    const snap = await fsMod.getDocs(colRef);
+    for (const d of snap.docs) {
+      await fsMod.deleteDoc(d.ref);
+      deletedCount += 1;
+    }
+  }
+  return { deletedCount };
+}

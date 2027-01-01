@@ -8,10 +8,11 @@
  */
 
 import { exportBackup, previewImport, restoreBackup } from '../data/backup.js';
-import { detectV1LocalStorage, migrateV1Data } from '../data/migrate.js';
+import { factoryResetLocal } from '../data/repo.js';
 import { todayStr } from '../core/dates.js';
 import { clear, el, icon } from './dom.js';
 import { createAuthPanel } from './components/auth-sheet.js';
+import { openConfirmDialog } from './components/dialog.js';
 import { showToast } from './components/toast.js';
 import { isNotificationSupported, requestNotificationsOnToggle } from './notifications.js';
 
@@ -44,8 +45,8 @@ export async function renderSettingsScreen(container, ctx) {
     repo.getMeta('lastBackupAt', null),
   ]);
 
-  const v1Found = detectV1LocalStorage();
   const today = todayStr();
+  const isSignedIn = Boolean(ctx.cloud?.getState?.().user);
 
   const sForm = {
     cycleStartDay: String(settings.cycleStartDay || 1),
@@ -86,16 +87,19 @@ export async function renderSettingsScreen(container, ctx) {
 
     const executeRestore = async (mode) => {
       try {
-        const res = await restoreBackup(repo, pendingImportJson, {
+        const doRestore = () => restoreBackup(repo, pendingImportJson, {
           mode,
           onSafetyBackup: (safety) => {
             downloadJson(`mh-wallet-pre-restore-${today}.backup.json`, safety);
           },
         });
+        const res = ctx.cloud?.runWithoutAutoSync
+          ? await ctx.cloud.runWithoutAutoSync(doRestore)
+          : await doRestore();
         pendingImportJson = null;
         pendingPreview = null;
         renderImportPreview();
-        showToast(`Restored ${res.format.toUpperCase()} backup (${mode}). Safety backup downloaded.`);
+        showToast(`Restored ${res.format.toUpperCase()} backup locally (${mode}). Auto-sync skipped — tap Sync All Now when ready.`);
         await ctx.rerender();
       } catch (err) {
         showToast(`Restore failed: ${err.message}`);
@@ -314,35 +318,98 @@ export async function renderSettingsScreen(container, ctx) {
                 }
               },
             })
-          ),
-          v1Found
-            ? el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-primary btn-sm',
-                  onClick: async () => {
-                    try {
-                      const res = await migrateV1Data(repo, v1Found.data, { mode: 'merge' });
-                      showToast(`Imported ${res.report.migratedRecordCount} v1 records from localStorage.`);
-                      await ctx.rerender();
-                    } catch (err) {
-                      showToast(`Migration error: ${err.message}`);
-                    }
-                  },
-                },
-                `Import v1 localStorage (${v1Found.data.records?.length || 0} records)`
-              )
-            : null
+          )
         ),
+        el('div', { className: 'cycle-sub', style: { marginTop: '8px' } }, 'Local imports stay on this device and never auto-sync to the server.'),
         importPreviewBox
       ),
       // 4. Optional Cloud Sync
       el(
         'div',
-        { className: 'card' },
+        { className: 'card', style: { marginBottom: '12px' } },
         el('h2', { style: { margin: '0 0 8px', fontSize: '0.96rem' } }, 'User Account & Cloud Sync'),
         authPanel ? authPanel.element : el('div', { className: 'cycle-sub' }, 'Cloud sync unavailable.')
+      ),
+      // 5. Danger Zone — Delete all data & factory reset
+      el(
+        'div',
+        { className: 'card danger-zone-card' },
+        el('h2', { style: { margin: '0 0 6px', fontSize: '0.96rem', color: 'var(--danger)' } }, 'Delete all data & factory reset'),
+        el(
+          'div',
+          { className: 'cycle-sub', style: { marginBottom: '10px' } },
+          'Clears all records, budgets, bills, goals, debts, rent, custom accounts, and custom categories, then restores default settings and blank records. An automatic JSON safety backup downloads first.'
+        ),
+        el(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-danger-soft btn-sm',
+              onClick: async () => {
+                const ok = await openConfirmDialog({
+                  title: 'Factory reset this device?',
+                  message: 'Deletes all local data and restores default settings with blank records. Cloud data will not be touched, and auto-sync will not upload this reset. A safety backup downloads first.',
+                  confirmLabel: 'Reset this device',
+                  danger: true,
+                  requireTypedText: 'RESET',
+                });
+                if (!ok) return;
+                try {
+                  const safety = await exportBackup(repo, { includeDeleted: true, updateLastBackupMeta: false });
+                  downloadJson(`mh-wallet-pre-reset-${today}.backup.json`, safety);
+                  const doReset = () => factoryResetLocal(repo);
+                  if (ctx.cloud?.runWithoutAutoSync) {
+                    await ctx.cloud.runWithoutAutoSync(doReset);
+                  } else {
+                    await doReset();
+                  }
+                  showToast('Device reset to default settings with blank records.');
+                  await ctx.rerender();
+                } catch (err) {
+                  showToast(`Reset failed: ${err.message}`);
+                }
+              },
+            },
+            icon('restart_alt'),
+            'Reset this device'
+          ),
+          isSignedIn
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-danger btn-sm',
+                  onClick: async () => {
+                    const ok = await openConfirmDialog({
+                      title: 'Factory reset device AND cloud?',
+                      message: 'Deletes all data on this device AND wipes your cloud Firestore documents under your account, restoring default settings with blank records. A safety backup downloads first.',
+                      confirmLabel: 'Reset device & cloud',
+                      danger: true,
+                      requireTypedText: 'RESET ALL',
+                    });
+                    if (!ok) return;
+                    try {
+                      const safety = await exportBackup(repo, { includeDeleted: true, updateLastBackupMeta: false });
+                      downloadJson(`mh-wallet-pre-reset-all-${today}.backup.json`, safety);
+                      await ctx.cloud.runWithoutAutoSync(async () => {
+                        await ctx.cloud.resetCloud();
+                        await factoryResetLocal(repo);
+                      });
+                      showToast('Device and cloud data wiped. Fresh defaults restored.');
+                      await ctx.rerender();
+                    } catch (err) {
+                      showToast(`Cloud reset failed: ${err.message}`);
+                    }
+                  },
+                },
+                icon('delete_forever'),
+                'Reset device & cloud'
+              )
+            : null
+        )
       )
     )
   );

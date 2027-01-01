@@ -9,7 +9,7 @@ import { previewRecordImpact } from '../../core/budget.js';
 import { getCycleForDate } from '../../core/cycle.js';
 import { addDays, isValidDateStr, todayStr } from '../../core/dates.js';
 import { formatMoney, parseMoneyInput, toRupees } from '../../core/money.js';
-import { findLikelyDuplicateRecord } from '../../data/repo.js';
+import { findLikelyDuplicateRecord, sortCategories } from '../../data/repo.js';
 import { clear, el, icon } from '../dom.js';
 import { showToast } from './toast.js';
 
@@ -199,12 +199,12 @@ export async function openAddRecordSheet(ctx, options = {}) {
   });
 
   function hasDetailsValues() {
-    return Boolean(state.payee.trim() || state.note.trim() || state.tagsRaw.trim());
+    return Boolean(state.payee.trim() || state.tagsRaw.trim());
   }
 
   function getActiveCategories() {
     const targetType = state.type === 'income' ? 'income' : 'expense';
-    return categories.filter((c) => c.type === targetType);
+    return sortCategories(categories.filter((c) => c.type === targetType));
   }
 
   function getOrderedCategories() {
@@ -694,14 +694,22 @@ export async function openAddRecordSheet(ctx, options = {}) {
   const noteInput = el('input', {
     type: 'text',
     id: 'add-note-input',
-    className: 'input',
-    placeholder: 'Optional note',
+    className: 'input add-front-note-input',
+    placeholder: 'Add note (optional)',
+    'aria-label': 'Note',
     value: state.note,
     onInput: (e) => {
       state.note = e.target.value;
       syncMobileViewClasses();
     },
   });
+
+  const frontNoteWrap = el(
+    'div',
+    { className: 'add-front-note' },
+    icon('edit_note', 'add-front-note-icon'),
+    noteInput
+  );
 
   const tagsInput = el('input', {
     type: 'text',
@@ -909,7 +917,6 @@ export async function openAddRecordSheet(ctx, options = {}) {
         payeeInput,
         payeeDatalist
       ),
-      el('div', { className: 'field' }, el('label', { htmlFor: 'add-note-input' }, 'Note'), noteInput),
       el('div', { className: 'field' }, el('label', { htmlFor: 'add-tags-input' }, 'Tags'), tagsInput)
     )
   );
@@ -937,6 +944,7 @@ export async function openAddRecordSheet(ctx, options = {}) {
     previewContainer,
     dupContainer,
     mobileMetaBar,
+    frontNoteWrap,
     middleZone,
     keypadEl,
     el(
