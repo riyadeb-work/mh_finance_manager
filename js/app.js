@@ -6,10 +6,20 @@
 import { openDatabase } from './data/db.js';
 import { createRepository } from './data/repo.js';
 import { detectV1LocalStorage, migrateV1Data } from './data/migrate.js';
-import { getCurrentCloudUser, runCloudSync } from './data/sync.js';
+import {
+  formatCloudUser,
+  loadFirebaseConfig,
+  restoreAuthSession,
+  runCloudSync,
+  runForcePull,
+  runForcePush,
+  signOutCloud,
+  subscribeAuthState,
+} from './data/sync.js';
 import { createRouter, navigate } from './router.js';
 import { clear, el, icon } from './ui/dom.js';
 import { openAddRecordSheet } from './ui/components/add-sheet.js';
+import { openAuthSheet, syncStatusMeta } from './ui/components/auth-sheet.js';
 import { showToast } from './ui/components/toast.js';
 import { notifyIfLimitCrossed } from './ui/notifications.js';
 import { renderHomeScreen } from './ui/home.js';
@@ -228,28 +238,199 @@ async function boot() {
   const bottomNav = document.getElementById('bottom-nav');
   const sidebarNav = document.getElementById('sidebar-nav');
   const sidebarAddBtn = document.getElementById('sidebar-add-btn');
+  const sidebarAuthBtn = document.getElementById('sidebar-auth-btn');
+  const sidebarAvatar = document.getElementById('sidebar-avatar');
+  const sidebarUserName = document.getElementById('sidebar-user-name');
+  const sidebarSyncStatus = document.getElementById('sidebar-sync-status');
+
+  const [initialLastSyncAt, initialOutbox, firebaseConfig] = await Promise.all([
+    repo.getMeta('lastSyncAt', null),
+    repo.getOutbox(),
+    loadFirebaseConfig(),
+  ]);
 
   let currentParsed = { route: 'home', param: null, query: new URLSearchParams() };
   let syncTimer = null;
+  let isSyncing = false;
+  let lastAuthUid = '';
+
+  const cloudListeners = new Set();
+  const cloudState = {
+    user: null,
+    projectId: firebaseConfig?.projectId || null,
+    lastSyncAt: initialLastSyncAt,
+    hasUnsavedChanges: initialOutbox.length > 0,
+    status: 'signed_out',
+  };
+
+  function getCloudSnapshot() {
+    return { ...cloudState };
+  }
+
+  function updateSidebarAuthUI() {
+    if (!sidebarAvatar || !sidebarUserName || !sidebarSyncStatus) return;
+    const profile = formatCloudUser(cloudState.user);
+    const meta = syncStatusMeta(cloudState);
+    clear(sidebarAvatar);
+    if (profile) {
+      sidebarAvatar.textContent = profile.initial;
+      sidebarUserName.textContent = profile.name;
+    } else {
+      sidebarAvatar.appendChild(icon('person'));
+      sidebarUserName.textContent = 'Local Guest';
+    }
+    clear(sidebarSyncStatus);
+    sidebarSyncStatus.appendChild(el('span', { className: `status-dot ${meta.dotClass}`, 'aria-hidden': 'true' }));
+    sidebarSyncStatus.appendChild(el('span', null, meta.label));
+  }
+
+  function notifyCloudListeners() {
+    updateSidebarAuthUI();
+    const snapshot = getCloudSnapshot();
+    for (const fn of cloudListeners) {
+      try {
+        fn(snapshot);
+      } catch {
+        // Listener errors must never break sync or auth flow
+      }
+    }
+  }
+
+  async function refreshCloudOutboxState() {
+    const outbox = await repo.getOutbox();
+    cloudState.hasUnsavedChanges = outbox.length > 0;
+    if (!cloudState.user) {
+      cloudState.status = 'signed_out';
+    } else if (!isSyncing) {
+      cloudState.status = cloudState.hasUnsavedChanges ? 'unsaved' : (cloudState.lastSyncAt ? 'synced' : 'ready');
+    }
+    notifyCloudListeners();
+  }
+
+  async function runCloudSyncWithState() {
+    isSyncing = true;
+    cloudState.status = 'syncing';
+    notifyCloudListeners();
+    try {
+      const res = await runCloudSync(repo);
+      const outbox = await repo.getOutbox();
+      cloudState.lastSyncAt = res.syncedAt;
+      cloudState.hasUnsavedChanges = outbox.length > 0;
+      cloudState.status = cloudState.hasUnsavedChanges ? 'unsaved' : 'synced';
+      return res;
+    } catch (err) {
+      cloudState.status = cloudState.user ? 'error' : 'signed_out';
+      throw err;
+    } finally {
+      isSyncing = false;
+      notifyCloudListeners();
+    }
+  }
+
+  const cloud = {
+    getState: getCloudSnapshot,
+    subscribe(fn) {
+      cloudListeners.add(fn);
+      return () => cloudListeners.delete(fn);
+    },
+    openAuth() {
+      openAuthSheet({ repo, rerender, openAdd, parsed: currentParsed, applyTheme, cloud });
+    },
+    async onAuthSuccess(user) {
+      cloudState.user = user || null;
+      lastAuthUid = user?.uid || '';
+      await repo.setMeta('cloudAuthExpected', Boolean(user));
+      await refreshCloudOutboxState();
+    },
+    syncNow: runCloudSyncWithState,
+    async forcePush(opts) {
+      isSyncing = true;
+      cloudState.status = 'syncing';
+      notifyCloudListeners();
+      try {
+        const res = await runForcePush(repo, opts);
+        cloudState.lastSyncAt = res.syncedAt;
+        cloudState.hasUnsavedChanges = false;
+        cloudState.status = 'synced';
+        return res;
+      } catch (err) {
+        cloudState.status = cloudState.user ? 'error' : 'signed_out';
+        throw err;
+      } finally {
+        isSyncing = false;
+        notifyCloudListeners();
+      }
+    },
+    async forcePull(opts) {
+      isSyncing = true;
+      cloudState.status = 'syncing';
+      notifyCloudListeners();
+      try {
+        const res = await runForcePull(repo, opts);
+        cloudState.lastSyncAt = res.syncedAt;
+        cloudState.hasUnsavedChanges = false;
+        cloudState.status = 'synced';
+        return res;
+      } catch (err) {
+        cloudState.status = cloudState.user ? 'error' : 'signed_out';
+        throw err;
+      } finally {
+        isSyncing = false;
+        notifyCloudListeners();
+      }
+    },
+    async signOut() {
+      await repo.setMeta('cloudAuthExpected', false);
+      await signOutCloud();
+      cloudState.user = null;
+      lastAuthUid = '';
+      cloudState.status = 'signed_out';
+      notifyCloudListeners();
+    },
+  };
+
+  subscribeAuthState(async (user) => {
+    const nextUid = user?.uid || '';
+    const changed = nextUid !== lastAuthUid;
+    cloudState.user = user || null;
+    lastAuthUid = nextUid;
+    if (user) {
+      await repo.setMeta('cloudAuthExpected', true);
+    }
+    await refreshCloudOutboxState();
+    if (changed && ['more', 'settings'].includes(currentParsed.route)) {
+      await rerender();
+    }
+  });
+
+  updateSidebarAuthUI();
+
+  if (sidebarAuthBtn) {
+    sidebarAuthBtn.addEventListener('click', () => cloud.openAuth());
+  }
 
   function scheduleAutoSync() {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine || isSyncing) return;
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
       try {
-        const user = await getCurrentCloudUser();
-        if (user) await runCloudSync(repo);
+        if (cloudState.user && !isSyncing) await runCloudSyncWithState();
       } catch {
-        // Silent auto-sync failure; user can retry manually in Settings
+        // Silent auto-sync failure; user can retry manually in Account / Settings
       }
     }, 1500);
   }
 
   repo.subscribe(({ collection }) => {
-    if (collection !== 'meta') scheduleAutoSync();
+    if (collection === 'meta' || isSyncing) return;
+    refreshCloudOutboxState().then(() => {
+      if (cloudState.hasUnsavedChanges) scheduleAutoSync();
+    });
   });
 
-  window.addEventListener('online', () => scheduleAutoSync());
+  window.addEventListener('online', () => {
+    if (cloudState.user && cloudState.hasUnsavedChanges) scheduleAutoSync();
+  });
 
   const rerender = async () => {
     await renderRoute(currentParsed);
@@ -335,7 +516,7 @@ async function boot() {
         : 'more';
     renderNav(activeNav);
 
-    const ctx = { repo, rerender, openAdd, parsed, applyTheme };
+    const ctx = { repo, rerender, openAdd, parsed, applyTheme, cloud };
 
     switch (parsed.route) {
       case 'home':
@@ -385,6 +566,13 @@ async function boot() {
   registerServiceWorker();
   checkStorageAndBackupReminder(repo);
   checkLegacyV1Data(repo, rerender);
+
+  const authExpected = await repo.getMeta('cloudAuthExpected', false);
+  if (authExpected && firebaseConfig && navigator.onLine) {
+    restoreAuthSession().catch(() => {
+      // Keep app usable offline if Firebase Auth CDN is unreachable
+    });
+  }
 }
 
 boot().catch((err) => {

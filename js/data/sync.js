@@ -147,20 +147,73 @@ export async function forcePullWithAdapter(repo, remoteAdapter, { onSafetyBackup
 
 // --- Lazy Firebase runtime (loaded via dynamic import() ONLY when sync is used) ---
 
+let cachedFirebaseConfig = null;
 let firebaseRuntime = null;
+let authStateUnsub = null;
+const authListeners = new Set();
+
+/**
+ * Formats a Firebase user into display-safe profile metadata.
+ * @param {object|null} user
+ * @returns {{ uid: string, email: string, name: string, initial: string }|null}
+ */
+export function formatCloudUser(user) {
+  if (!user) return null;
+  const email = typeof user.email === 'string' ? user.email.trim() : '';
+  const displayName = typeof user.displayName === 'string' ? user.displayName.trim() : '';
+  const emailPrefix = email ? email.split('@')[0] : '';
+  const name = displayName || emailPrefix || user.uid || 'Signed in';
+  const initial = (name.charAt(0) || 'U').toUpperCase();
+  return {
+    uid: user.uid || '',
+    email,
+    name,
+    initial,
+  };
+}
+
+/**
+ * Loads firebase-config.js locally without importing the Firebase CDN SDK.
+ * Returns null if firebase-config.js is absent or incomplete.
+ */
+export async function loadFirebaseConfig() {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+  try {
+    const configModule = await import('../../firebase-config.js');
+    if (configModule?.firebaseConfig?.projectId) {
+      cachedFirebaseConfig = configModule.firebaseConfig;
+      return cachedFirebaseConfig;
+    }
+  } catch {
+    // Optional file — app stays fully offline without it
+  }
+  return null;
+}
+
+export function getCachedFirebaseProjectId() {
+  return cachedFirebaseConfig?.projectId || null;
+}
+
+/**
+ * Turns raw Firebase/Firestore errors into actionable messages while preserving details.
+ * @param {unknown} err
+ * @returns {string}
+ */
+export function formatSyncError(err) {
+  const code = err && typeof err === 'object' ? String(err.code || '') : '';
+  const msg = err && typeof err === 'object' && err.message ? String(err.message) : String(err || 'Sync failed.');
+  if (code === 'permission-denied' || /missing or insufficient permissions/i.test(msg)) {
+    return 'Missing or insufficient permissions in Firestore. Publish firestore.rules (allowing users/{uid} and users/{uid}/{document=**} for request.auth.uid == uid) in Firebase Console → Firestore Database → Rules.';
+  }
+  return msg;
+}
 
 export async function loadFirebaseRuntime() {
   if (firebaseRuntime) return firebaseRuntime;
 
-  let configModule;
-  try {
-    configModule = await import('../../firebase-config.js');
-  } catch {
+  const firebaseConfig = await loadFirebaseConfig();
+  if (!firebaseConfig?.projectId) {
     throw new Error('Firebase is not configured. Copy firebase-config.example.js to firebase-config.js first.');
-  }
-
-  if (!configModule?.firebaseConfig?.projectId) {
-    throw new Error('firebase-config.js is missing a valid firebaseConfig.projectId.');
   }
 
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}`;
@@ -172,12 +225,57 @@ export async function loadFirebaseRuntime() {
 
   const app = appMod.getApps().length
     ? appMod.getApps()[0]
-    : appMod.initializeApp(configModule.firebaseConfig);
+    : appMod.initializeApp(firebaseConfig);
   const auth = authMod.getAuth(app);
   const db = fsMod.getFirestore(app);
 
   firebaseRuntime = { app, auth, db, authMod, fsMod };
+
+  if (!authStateUnsub) {
+    authStateUnsub = authMod.onAuthStateChanged(auth, (user) => {
+      for (const fn of authListeners) {
+        try {
+          fn(user || null);
+        } catch {
+          // Listener errors must never break auth state updates
+        }
+      }
+    });
+  }
+
   return firebaseRuntime;
+}
+
+/**
+ * Subscribes to Firebase auth state changes. Does NOT load the SDK on its own.
+ * Call restoreAuthSession() or any sign-in action to initialize Firebase Auth.
+ */
+export function subscribeAuthState(callback) {
+  authListeners.add(callback);
+  if (firebaseRuntime) {
+    try {
+      callback(firebaseRuntime.auth.currentUser || null);
+    } catch {
+      // ignore listener errors
+    }
+  }
+  return () => authListeners.delete(callback);
+}
+
+/**
+ * Initializes Firebase Auth and resolves once the initial persisted session check completes.
+ */
+export async function restoreAuthSession() {
+  const { auth, authMod } = await loadFirebaseRuntime();
+  return new Promise((resolve) => {
+    let settled = false;
+    const unsub = authMod.onAuthStateChanged(auth, (user) => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      resolve(user || null);
+    });
+  });
 }
 
 export async function signInWithGoogle() {
@@ -193,9 +291,13 @@ export async function signInWithEmail(email, password) {
   return cred.user;
 }
 
-export async function signUpWithEmail(email, password) {
+export async function signUpWithEmail(email, password, displayName = '') {
   const { auth, authMod } = await loadFirebaseRuntime();
   const cred = await authMod.createUserWithEmailAndPassword(auth, email, password);
+  const cleanName = typeof displayName === 'string' ? displayName.trim() : '';
+  if (cleanName && typeof authMod.updateProfile === 'function') {
+    await authMod.updateProfile(cred.user, { displayName: cleanName });
+  }
   return cred.user;
 }
 

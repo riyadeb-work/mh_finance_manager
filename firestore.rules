@@ -2,9 +2,14 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow each authenticated user to read and write ONLY under their own uid namespace.
-    match /users/{uid}/{document=**} {
+    // Allow each authenticated user to read and write their root document
+    // (used by mh_finance_manager v1) and all subcollections (used by MH Wallet v2).
+    match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      match /{document=**} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
     }
 
     // Deny everything else by default.

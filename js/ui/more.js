@@ -3,6 +3,7 @@
  */
 
 import { clear, el, icon } from './dom.js';
+import { renderAccountSummaryCard } from './components/auth-sheet.js';
 
 const MORE_ITEMS = [
   { href: '#budget-edit', title: 'Budgets', sub: 'Limits, pacing & rollover', iconName: 'donut_large' },
@@ -13,13 +14,17 @@ const MORE_ITEMS = [
   { href: '#settings', title: 'Settings', sub: 'Cycle, theme, backup & sync', iconName: 'settings' },
 ];
 
-export async function renderMoreScreen(container) {
+export async function renderMoreScreen(container, ctx) {
+  const cloudState = ctx?.cloud?.getState ? ctx.cloud.getState() : { user: null, status: 'signed_out' };
   clear(container);
   container.appendChild(
     el(
       'div',
       null,
       el('div', { className: 'page-header' }, el('h1', { className: 'page-title' }, 'More')),
+      ctx?.cloud?.openAuth
+        ? renderAccountSummaryCard(cloudState, () => ctx.cloud.openAuth(), 'more-account-card')
+        : null,
       el(
         'div',
         { className: 'more-grid' },

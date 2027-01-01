@@ -77,7 +77,7 @@ export async function notifyIfLimitCrossed(repo, savedRecord) {
   try {
     new Notification('MH Wallet budget alert', {
       body,
-      icon: './icons/icon-192.png',
+      icon: './app-icons/icon-192.png',
     });
   } catch {
     // Ignore if Notification constructor requires SW in certain mobile browsers

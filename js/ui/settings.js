@@ -9,20 +9,9 @@
 
 import { exportBackup, previewImport, restoreBackup } from '../data/backup.js';
 import { detectV1LocalStorage, migrateV1Data } from '../data/migrate.js';
-import {
-  getCurrentCloudUser,
-  runCloudSync,
-  runForcePull,
-  runForcePush,
-  signInWithEmail,
-  signInWithGoogle,
-  signOutCloud,
-  signUpWithEmail,
-} from '../data/sync.js';
 import { todayStr } from '../core/dates.js';
-import { formatMoney } from '../core/money.js';
 import { clear, el, icon } from './dom.js';
-import { openConfirmDialog } from './components/dialog.js';
+import { createAuthPanel } from './components/auth-sheet.js';
 import { showToast } from './components/toast.js';
 import { isNotificationSupported, requestNotificationsOnToggle } from './notifications.js';
 
@@ -46,17 +35,15 @@ export async function hashPin(pin) {
 
 export async function renderSettingsScreen(container, ctx) {
   const { repo } = ctx;
-  const [settings, accounts, theme, pinHash, notifEnabled, lastSyncAt, lastBackupAt] = await Promise.all([
+  const [settings, accounts, theme, pinHash, notifEnabled, lastBackupAt] = await Promise.all([
     repo.getSettings(),
     repo.list('accounts', { includeArchived: false }),
     repo.getMeta('theme', 'system'),
     repo.getMeta('appLockPinHash', null),
     repo.getMeta('notificationsEnabled', false),
-    repo.getMeta('lastSyncAt', null),
     repo.getMeta('lastBackupAt', null),
   ]);
 
-  const cloudUser = await getCurrentCloudUser();
   const v1Found = detectV1LocalStorage();
   const today = todayStr();
 
@@ -69,10 +56,10 @@ export async function renderSettingsScreen(container, ctx) {
   };
 
   let newPin = '';
-  let email = '';
-  let password = '';
   let pendingImportJson = null;
   let pendingPreview = null;
+
+  const authPanel = ctx.cloud ? createAuthPanel(ctx, { showProjectLine: true }) : null;
 
   const importPreviewBox = el('div');
 
@@ -354,177 +341,8 @@ export async function renderSettingsScreen(container, ctx) {
       el(
         'div',
         { className: 'card' },
-        el('h2', { style: { margin: '0 0 8px', fontSize: '0.96rem' } }, 'Cloud sync (optional Firebase)'),
-        el(
-          'div',
-          { className: 'cycle-sub', style: { marginBottom: '10px' } },
-          cloudUser
-            ? `Signed in as ${cloudUser.email || cloudUser.uid} · Last sync: ${lastSyncAt ? lastSyncAt.slice(0, 19).replace('T', ' ') : 'Never'}`
-            : 'Offline-first mode. Configure firebase-config.js and sign in to sync across devices.'
-        ),
-        cloudUser
-          ? [
-              el(
-                'div',
-                { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' } },
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-primary',
-                    onClick: async () => {
-                      try {
-                        const r = await runCloudSync(repo);
-                        showToast(`Synced: pushed ${r.pushedCount}, pulled ${r.pulledCount}.`);
-                        await ctx.rerender();
-                      } catch (err) {
-                        showToast(`Sync failed: ${err.message}`);
-                      }
-                    },
-                  },
-                  icon('sync'),
-                  'Sync now'
-                ),
-                el(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'btn btn-secondary',
-                    onClick: async () => {
-                      await signOutCloud();
-                      showToast('Signed out.');
-                      await ctx.rerender();
-                    },
-                  },
-                  'Sign out'
-                )
-              ),
-              el(
-                'details',
-                { className: 'details-box' },
-                el('summary', null, 'Advanced sync recovery (Force Push / Force Pull)'),
-                el(
-                  'div',
-                  { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px' } },
-                  el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'btn btn-danger btn-sm',
-                      onClick: async () => {
-                        const ok = await openConfirmDialog({
-                          title: 'Force Push local data to cloud?',
-                          message: 'Overwrites cloud documents with your local IndexedDB data. An automatic JSON backup will download first.',
-                          confirmLabel: 'Force Push',
-                          danger: true,
-                          requireTypedText: 'FORCE PUSH',
-                        });
-                        if (!ok) return;
-                        try {
-                          const r = await runForcePush(repo, {
-                            onSafetyBackup: (b) => downloadJson(`mh-wallet-pre-force-push-${today}.backup.json`, b),
-                          });
-                          showToast(`Force pushed ${r.pushedCount} items.`);
-                          await ctx.rerender();
-                        } catch (err) {
-                          showToast(err.message);
-                        }
-                      },
-                    },
-                    'Force Push'
-                  ),
-                  el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'btn btn-danger btn-sm',
-                      onClick: async () => {
-                        const ok = await openConfirmDialog({
-                          title: 'Force Pull cloud data to this device?',
-                          message: 'Replaces all local data with cloud data. An automatic JSON backup will download first.',
-                          confirmLabel: 'Force Pull',
-                          danger: true,
-                          requireTypedText: 'FORCE PULL',
-                        });
-                        if (!ok) return;
-                        try {
-                          const r = await runForcePull(repo, {
-                            onSafetyBackup: (b) => downloadJson(`mh-wallet-pre-force-pull-${today}.backup.json`, b),
-                          });
-                          showToast(`Force pulled ${r.pulledCount} items.`);
-                          await ctx.rerender();
-                        } catch (err) {
-                          showToast(err.message);
-                        }
-                      },
-                    },
-                    'Force Pull'
-                  )
-                )
-              ),
-            ]
-          : el(
-              'div',
-              null,
-              el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'btn btn-secondary',
-                  style: { marginBottom: '10px' },
-                  onClick: async () => {
-                    try {
-                      await signInWithGoogle();
-                      await runCloudSync(repo);
-                      showToast('Signed in with Google and synced.');
-                      await ctx.rerender();
-                    } catch (err) {
-                      showToast(err.message);
-                    }
-                  },
-                },
-                icon('login'),
-                'Sign in with Google'
-              ),
-              el(
-                'form',
-                {
-                  className: 'filter-grid',
-                  onSubmit: async (e) => {
-                    e.preventDefault();
-                    try {
-                      await signInWithEmail(email, password);
-                      await runCloudSync(repo);
-                      showToast('Signed in and synced.');
-                      await ctx.rerender();
-                    } catch (err) {
-                      showToast(err.message);
-                    }
-                  },
-                },
-                el('input', { type: 'email', className: 'input', placeholder: 'Email', onInput: (e) => { email = e.target.value; } }),
-                el('input', { type: 'password', className: 'input', placeholder: 'Password', onInput: (e) => { password = e.target.value; } }),
-                el(
-                  'div',
-                  { style: { display: 'flex', gap: '6px' } },
-                  el('button', { type: 'submit', className: 'btn btn-primary btn-sm' }, 'Sign in'),
-                  el('button', {
-                    type: 'button',
-                    className: 'btn btn-secondary btn-sm',
-                    onClick: async () => {
-                      try {
-                        await signUpWithEmail(email, password);
-                        await runCloudSync(repo);
-                        showToast('Account created and synced.');
-                        await ctx.rerender();
-                      } catch (err) {
-                        showToast(err.message);
-                      }
-                    },
-                  }, 'Create account')
-                )
-              )
-            )
+        el('h2', { style: { margin: '0 0 8px', fontSize: '0.96rem' } }, 'User Account & Cloud Sync'),
+        authPanel ? authPanel.element : el('div', { className: 'cycle-sub' }, 'Cloud sync unavailable.')
       )
     )
   );

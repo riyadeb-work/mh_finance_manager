@@ -5,6 +5,9 @@ import { createRepository } from '../js/data/repo.js';
 import {
   forcePullWithAdapter,
   forcePushWithAdapter,
+  formatCloudUser,
+  formatSyncError,
+  loadFirebaseConfig,
   reconcileEntity,
   syncWithRemoteAdapter,
 } from '../js/data/sync.js';
@@ -158,5 +161,30 @@ describe('sync.js — two offline devices, conflict resolution, tombstones, and 
     const fpl = await forcePullWithAdapter(repo, cloud, { onSafetyBackup: (b) => { pullBackup = b; } });
     assert.ok(pullBackup);
     assert.ok(fpl.pulledCount >= 1);
+  });
+
+  it('formats cloud user display metadata and reads projectId from firebase-config.js when present', async () => {
+    assert.equal(formatCloudUser(null), null);
+    assert.deepEqual(
+      formatCloudUser({ uid: 'u1', email: 'raj@example.com', displayName: 'Raj' }),
+      { uid: 'u1', email: 'raj@example.com', name: 'Raj', initial: 'R' }
+    );
+    assert.deepEqual(
+      formatCloudUser({ uid: 'u2', email: 'alex@example.com', displayName: '' }),
+      { uid: 'u2', email: 'alex@example.com', name: 'alex', initial: 'A' }
+    );
+
+    const cfg = await loadFirebaseConfig();
+    if (cfg) {
+      assert.equal(cfg.projectId, 'mh-finance-manager');
+      assert.equal(cfg.authDomain, 'mh-finance-manager.firebaseapp.com');
+    }
+  });
+
+  it('explains Firestore permission-denied errors with firestore.rules guidance', () => {
+    const msg = formatSyncError({ code: 'permission-denied', message: 'Missing or insufficient permissions.' });
+    assert.match(msg, /firestore\.rules/i);
+    assert.match(msg, /users\/\{uid\}\/\{document=\*\*\}/);
+    assert.equal(formatSyncError(new Error('Network offline')), 'Network offline');
   });
 });

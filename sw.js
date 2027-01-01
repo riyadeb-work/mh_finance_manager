@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'mh-wallet-v2-shell-v2';
+const CACHE_VERSION = 'mh-wallet-v2-shell-v4';
 
 const PRECACHE_ASSETS = [
   './',
@@ -7,9 +7,9 @@ const PRECACHE_ASSETS = [
   './css/tokens.css',
   './css/base.css',
   './css/components.css',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
+  './app-icons/icon-192.png',
+  './app-icons/icon-512.png',
+  './app-icons/icon-maskable-512.png',
   './vendor/chart.umd.min.js',
   './vendor/fonts/inter-latin-400.woff2',
   './vendor/fonts/inter-latin-500.woff2',
@@ -46,6 +46,7 @@ const PRECACHE_ASSETS = [
   './js/ui/components/toast.js',
   './js/ui/components/dialog.js',
   './js/ui/components/add-sheet.js',
+  './js/ui/components/auth-sheet.js',
 ];
 
 self.addEventListener('install', (event) => {

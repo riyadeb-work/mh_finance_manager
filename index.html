@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0f766e">
   <meta name="description" content="MH Wallet v2 — mobile-first daily and monthly budget & expense manager.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
   <title>MH Wallet v2</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
-  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./app-icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./app-icons/icon-192.png">
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./css/base.css">
   <link rel="stylesheet" href="./css/components.css">
@@ -21,10 +21,23 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div class="sidebar-brand">
-        <img src="./icons/icon-192.png" alt="" width="30" height="30">
+        <img src="./app-icons/icon-192.png" alt="" width="30" height="30">
         <span>MH Wallet</span>
       </div>
       <nav class="sidebar-nav" id="sidebar-nav"></nav>
+      <button type="button" class="sidebar-profile" id="sidebar-auth-btn" aria-label="Account and cloud sync">
+        <span class="profile-avatar" id="sidebar-avatar" aria-hidden="true">
+          <span class="ms-icon">person</span>
+        </span>
+        <span class="profile-meta">
+          <span class="profile-name" id="sidebar-user-name">Local Guest</span>
+          <span class="profile-status" id="sidebar-sync-status">
+            <span class="status-dot is-idle" aria-hidden="true"></span>
+            <span id="sidebar-sync-text">Sign in to sync</span>
+          </span>
+        </span>
+        <span class="ms-icon profile-chevron" aria-hidden="true">chevron_right</span>
+      </button>
       <button type="button" class="btn btn-primary" id="sidebar-add-btn">
         <span class="ms-icon" aria-hidden="true">add</span>
         <span>Add record</span>
