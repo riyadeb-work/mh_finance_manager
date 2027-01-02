@@ -5,6 +5,18 @@
 
 export const DEFAULT_ACCOUNT_ID = 'acc-cash';
 
+export const SEED_TIMESTAMP = '1970-01-01T00:00:00.000Z';
+
+export const SYNCED_SETTINGS_FIELDS = Object.freeze([
+  'currency',
+  'locale',
+  'cycleStartDay',
+  'warnPct',
+  'paceTolerancePct',
+  'defaultAccountId',
+  'monthlyCycleLimit',
+]);
+
 export const DEFAULT_SETTINGS = Object.freeze({
   id: 'main',
   currency: 'INR',

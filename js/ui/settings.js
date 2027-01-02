@@ -156,13 +156,16 @@ export async function renderSettingsScreen(container, ctx) {
             const cycleStartDay = Math.min(28, Math.max(1, Number(sForm.cycleStartDay) || 1));
             const warnPct = Math.min(100, Math.max(10, Number(sForm.warnPct) || 80));
             const paceTolerancePct = Math.min(100, Math.max(0, Number(sForm.paceTolerancePct) || 10));
-            await repo.updateSettings({
-              cycleStartDay,
-              warnPct,
-              paceTolerancePct,
-              defaultAccountId: sForm.defaultAccountId,
-              currency: sForm.currency.trim() || 'INR',
-            });
+            const currency = sForm.currency.trim() || 'INR';
+            const patch = {};
+            if (cycleStartDay !== (settings.cycleStartDay || 1)) patch.cycleStartDay = cycleStartDay;
+            if (warnPct !== (settings.warnPct ?? 80)) patch.warnPct = warnPct;
+            if (paceTolerancePct !== (settings.paceTolerancePct ?? 10)) patch.paceTolerancePct = paceTolerancePct;
+            if (sForm.defaultAccountId !== (settings.defaultAccountId || '')) patch.defaultAccountId = sForm.defaultAccountId;
+            if (currency !== (settings.currency || 'INR')) patch.currency = currency;
+            if (Object.keys(patch).length > 0) {
+              await repo.updateSettings(patch);
+            }
             showToast('Settings saved.');
             await ctx.rerender();
           },

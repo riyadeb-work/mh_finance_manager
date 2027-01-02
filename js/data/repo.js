@@ -10,6 +10,8 @@ import {
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
+  SEED_TIMESTAMP,
+  SYNCED_SETTINGS_FIELDS,
 } from './defaults.js';
 
 export function generateId() {
@@ -32,6 +34,73 @@ export function generateId() {
 
 export function nowIso() {
   return new Date().toISOString();
+}
+
+/**
+ * Returns an ISO timestamp strictly greater than previousIso (if provided),
+ * preventing same-millisecond update/tombstone collisions during sync reconciliation.
+ * @param {string|null|undefined} previousIso
+ * @returns {string}
+ */
+export function nextUpdatedAt(previousIso) {
+  const nowMs = Date.now();
+  const prevMs = previousIso ? Date.parse(previousIso) : NaN;
+  const nextMs = Number.isFinite(prevMs) && prevMs >= nowMs ? prevMs + 1 : nowMs;
+  return new Date(nextMs).toISOString();
+}
+
+function normalizeSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawDay = Number(src.cycleStartDay);
+  const cycleStartDay =
+    Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 28
+      ? rawDay
+      : DEFAULT_SETTINGS.cycleStartDay;
+
+  const rawWarn = Number(src.warnPct);
+  const warnPct = Number.isFinite(rawWarn)
+    ? Math.min(100, Math.max(10, rawWarn))
+    : DEFAULT_SETTINGS.warnPct;
+
+  const rawPace = Number(src.paceTolerancePct);
+  const paceTolerancePct = Number.isFinite(rawPace)
+    ? Math.min(100, Math.max(0, rawPace))
+    : DEFAULT_SETTINGS.paceTolerancePct;
+
+  const rawLimit = Number(src.monthlyCycleLimit);
+  const monthlyCycleLimit =
+    Number.isSafeInteger(rawLimit) && rawLimit >= 0
+      ? rawLimit
+      : Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.round(rawLimit)
+        : 0;
+
+  const out = {
+    ...DEFAULT_SETTINGS,
+    ...src,
+    id: 'main',
+    currency: normalizeCurrencyCode(src.currency),
+    locale: typeof src.locale === 'string' && src.locale.trim()
+      ? src.locale.trim()
+      : DEFAULT_SETTINGS.locale,
+    cycleStartDay,
+    warnPct,
+    paceTolerancePct,
+    defaultAccountId: typeof src.defaultAccountId === 'string' && src.defaultAccountId
+      ? src.defaultAccountId
+      : DEFAULT_SETTINGS.defaultAccountId,
+    monthlyCycleLimit,
+  };
+
+  if (src.fieldUpdatedAt && typeof src.fieldUpdatedAt === 'object' && !Array.isArray(src.fieldUpdatedAt)) {
+    const cleanFieldTs = {};
+    for (const [k, v] of Object.entries(src.fieldUpdatedAt)) {
+      if (typeof v === 'string' && v) cleanFieldTs[k] = v;
+    }
+    out.fieldUpdatedAt = cleanFieldTs;
+  }
+
+  return out;
 }
 
 function assertEntityCollection(collection) {
@@ -325,9 +394,11 @@ export function createRepository(db) {
 
     async save(collection, input, { skipOutbox = false, preserveTimestamps = false } = {}) {
       assertEntityCollection(collection);
-      const ts = nowIso();
       const id = input.id || generateId();
       const existing = await db.get(collection, id);
+      const ts = preserveTimestamps && input.updatedAt
+        ? input.updatedAt
+        : nextUpdatedAt(existing?.updatedAt);
 
       const entity = {
         ...input,
@@ -335,7 +406,7 @@ export function createRepository(db) {
         createdAt: preserveTimestamps && input.createdAt
           ? input.createdAt
           : existing?.createdAt || input.createdAt || ts,
-        updatedAt: preserveTimestamps && input.updatedAt ? input.updatedAt : ts,
+        updatedAt: ts,
         deletedAt: input.deletedAt ?? null,
       };
 
@@ -352,7 +423,6 @@ export function createRepository(db) {
       assertEntityCollection(collection);
       if (!inputs.length) return [];
 
-      const ts = nowIso();
       const existingList = await db.getAll(collection);
       const existingMap = new Map(existingList.map((e) => [e.id, e]));
 
@@ -361,13 +431,16 @@ export function createRepository(db) {
       for (const input of inputs) {
         const id = input.id || generateId();
         const existing = existingMap.get(id);
+        const ts = preserveTimestamps && input.updatedAt
+          ? input.updatedAt
+          : nextUpdatedAt(existing?.updatedAt);
         const entity = {
           ...input,
           id,
           createdAt: preserveTimestamps && input.createdAt
             ? input.createdAt
             : existing?.createdAt || input.createdAt || ts,
-          updatedAt: preserveTimestamps && input.updatedAt ? input.updatedAt : ts,
+          updatedAt: ts,
           deletedAt: input.deletedAt ?? null,
         };
         saved.push(entity);
@@ -400,7 +473,7 @@ export function createRepository(db) {
         }
       }
 
-      const ts = nowIso();
+      const ts = nextUpdatedAt(existing.updatedAt);
       const tombstone = {
         ...existing,
         updatedAt: ts,
@@ -420,7 +493,7 @@ export function createRepository(db) {
       const existing = await db.get(collection, id);
       if (!existing) return null;
 
-      const ts = nowIso();
+      const ts = nextUpdatedAt(existing.updatedAt);
       const restored = {
         ...existing,
         updatedAt: ts,
@@ -438,21 +511,52 @@ export function createRepository(db) {
     async getSettings() {
       const stored = await db.get('settings', 'main');
       if (!stored || stored.deletedAt) {
-        return { ...DEFAULT_SETTINGS };
+        return normalizeSettings(DEFAULT_SETTINGS);
       }
-      return {
-        ...DEFAULT_SETTINGS,
-        ...stored,
-        currency: normalizeCurrencyCode(stored.currency),
-      };
+      return normalizeSettings(stored);
     },
 
     async updateSettings(patch, opts = {}) {
-      const current = await repo.getSettings();
-      const nextPatch = patch && 'currency' in patch
-        ? { ...patch, currency: normalizeCurrencyCode(patch.currency) }
-        : patch;
-      return repo.save('settings', { ...current, ...nextPatch, id: 'main' }, opts);
+      const stored = await db.get('settings', 'main');
+      const current = !stored || stored.deletedAt
+        ? normalizeSettings(DEFAULT_SETTINGS)
+        : normalizeSettings(stored);
+      const safePatch = patch && typeof patch === 'object' ? { ...patch } : {};
+      delete safePatch.fieldUpdatedAt;
+
+      const ts = nextUpdatedAt(stored?.updatedAt || current.updatedAt);
+      const fieldUpdatedAt = {};
+
+      if (stored?.fieldUpdatedAt && typeof stored.fieldUpdatedAt === 'object' && !Array.isArray(stored.fieldUpdatedAt)) {
+        for (const [k, v] of Object.entries(stored.fieldUpdatedAt)) {
+          if (typeof v === 'string' && v) fieldUpdatedAt[k] = v;
+        }
+      } else if (stored && !stored.deletedAt && stored.updatedAt && stored.updatedAt !== SEED_TIMESTAMP) {
+        // Backfill legacy settings doc timestamps so untouched fields stay intact during merge
+        for (const field of SYNCED_SETTINGS_FIELDS) {
+          if (Object.prototype.hasOwnProperty.call(stored, field) && stored[field] !== undefined) {
+            fieldUpdatedAt[field] = stored.updatedAt;
+          }
+        }
+      }
+
+      for (const field of SYNCED_SETTINGS_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(safePatch, field) && safePatch[field] !== undefined) {
+          fieldUpdatedAt[field] = ts;
+        }
+      }
+
+      const next = normalizeSettings({
+        ...current,
+        ...safePatch,
+        id: 'main',
+        fieldUpdatedAt,
+        createdAt: stored?.createdAt || current.createdAt || ts,
+        updatedAt: ts,
+        deletedAt: null,
+      });
+
+      return repo.save('settings', next, { ...opts, preserveTimestamps: opts.preserveTimestamps ?? true });
     },
 
     async getMeta(key, fallback = null) {
@@ -485,16 +589,24 @@ export function createRepository(db) {
         db.get('settings', 'main'),
       ]);
 
+      const seedOpts = { skipOutbox: true, preserveTimestamps: true };
+      const stampSeed = (item) => ({
+        ...item,
+        createdAt: SEED_TIMESTAMP,
+        updatedAt: SEED_TIMESTAMP,
+        deletedAt: null,
+      });
+
       if (accounts.length > 0 || categories.length > 0) {
         if (!settings) {
-          await repo.save('settings', { ...DEFAULT_SETTINGS }, { skipOutbox: true });
+          await repo.save('settings', stampSeed(DEFAULT_SETTINGS), seedOpts);
         }
         return { seeded: false };
       }
 
-      await repo.saveMany('accounts', DEFAULT_ACCOUNTS.map((a) => ({ ...a })), { skipOutbox: true });
-      await repo.saveMany('categories', DEFAULT_CATEGORIES.map((c) => ({ ...c })), { skipOutbox: true });
-      await repo.save('settings', { ...DEFAULT_SETTINGS }, { skipOutbox: true });
+      await repo.saveMany('accounts', DEFAULT_ACCOUNTS.map(stampSeed), seedOpts);
+      await repo.saveMany('categories', DEFAULT_CATEGORIES.map(stampSeed), seedOpts);
+      await repo.save('settings', stampSeed(DEFAULT_SETTINGS), seedOpts);
       await repo.setMeta('seededAt', nowIso());
 
       return {

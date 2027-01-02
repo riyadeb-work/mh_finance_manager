@@ -15,6 +15,7 @@ import {
 import { clear, el, icon } from '../dom.js';
 import { openConfirmDialog } from './dialog.js';
 import { showToast } from './toast.js';
+import { createPwaInstallRow } from '../pwa-install.js';
 
 function downloadJson(filename, obj) {
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
@@ -146,17 +147,19 @@ export function renderAccountSummaryCard(cloudState, onClick, extraClass = '') {
  * Preserves typed input state when unrelated sync metadata updates occur.
  */
 export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = null } = {}) {
-  const { cloud, rerender } = ctx;
+  const { cloud, rerender, pwaInstall } = ctx;
   const panel = el('div', { className: 'auth-panel' });
   const alertBox = el('div', { className: 'auth-alert', role: 'status', hidden: true });
   const projectLine = showProjectLine
     ? el('div', { className: 'cycle-sub' })
     : null;
   const body = el('div', { className: 'auth-panel' });
+  const installRow = pwaInstall ? createPwaInstallRow(pwaInstall) : null;
 
   panel.appendChild(alertBox);
   if (projectLine) panel.appendChild(projectLine);
   panel.appendChild(body);
+  if (installRow) panel.appendChild(installRow.element);
 
   let renderedUid = '__init__';
   let busy = false;
@@ -558,7 +561,10 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
 
   return {
     element: panel,
-    destroy: unsubscribe,
+    destroy: () => {
+      unsubscribe();
+      installRow?.destroy();
+    },
   };
 }
 

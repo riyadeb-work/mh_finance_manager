@@ -22,6 +22,7 @@ import { openAddRecordSheet } from './ui/components/add-sheet.js';
 import { openAuthSheet, syncStatusMeta } from './ui/components/auth-sheet.js';
 import { showToast } from './ui/components/toast.js';
 import { notifyIfLimitCrossed } from './ui/notifications.js';
+import { createPwaInstallController } from './ui/pwa-install.js';
 import { renderHomeScreen } from './ui/home.js';
 import { renderRecordsScreen } from './ui/records.js';
 import { renderReportsScreen } from './ui/reports.js';
@@ -208,6 +209,9 @@ async function enforceAppLock(repo) {
 }
 
 async function boot() {
+  // Capture beforeinstallprompt & appinstalled as early as possible before async DB/lock setup
+  const pwaInstall = createPwaInstallController();
+
   const db = await openDatabase();
   const repo = createRepository(db);
   await repo.seedIfEmpty();
@@ -337,7 +341,7 @@ async function boot() {
       return () => cloudListeners.delete(fn);
     },
     openAuth() {
-      openAuthSheet({ repo, rerender, openAdd, parsed: currentParsed, applyTheme, cloud });
+      openAuthSheet({ repo, rerender, openAdd, parsed: currentParsed, applyTheme, cloud, pwaInstall });
     },
     async onAuthSuccess(user) {
       cloudState.user = user || null;
@@ -572,7 +576,7 @@ async function boot() {
         : 'more';
     renderNav(activeNav);
 
-    const ctx = { repo, rerender, openAdd, parsed, applyTheme, cloud };
+    const ctx = { repo, rerender, openAdd, parsed, applyTheme, cloud, pwaInstall };
 
     switch (parsed.route) {
       case 'home':
@@ -621,12 +625,31 @@ async function boot() {
 
   registerServiceWorker();
   checkStorageAndBackupReminder(repo);
+  pwaInstall.attachRepo(repo);
 
   const authExpected = await repo.getMeta('cloudAuthExpected', false);
   if (authExpected && firebaseConfig && navigator.onLine) {
-    restoreAuthSession().catch(() => {
-      // Keep app usable offline if Firebase Auth CDN is unreachable
-    });
+    restoreAuthSession()
+      .then(async (user) => {
+        if (
+          user &&
+          cloudState.autoSyncEnabled &&
+          suppressAutoSyncDepth === 0 &&
+          !isSyncing &&
+          navigator.onLine
+        ) {
+          const res = await runCloudSyncWithState();
+          if (
+            res.pulledCount > 0 &&
+            ['home', 'records', 'reports', 'more', 'budget'].includes(currentParsed.route)
+          ) {
+            await rerender();
+          }
+        }
+      })
+      .catch(() => {
+        // Keep app usable offline or when sync fails on boot
+      });
   }
 }
 

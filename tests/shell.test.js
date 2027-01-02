@@ -50,7 +50,7 @@ describe('PWA shell & static safety checks', () => {
       const src = fs.readFileSync(file, 'utf8');
       const rel = path.relative(ROOT, file);
       assert.equal(/\.\s*innerHTML\b/.test(src), false, `Found innerHTML in ${rel}`);
-      assert.equal(/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/.test(src), false, `Found blocking dialog in ${rel}`);
+      assert.equal(/(?:^|[^\w.$])(?:window\.)?(?:alert|confirm|prompt)\s*\(/m.test(src), false, `Found blocking dialog in ${rel}`);
       assert.equal(/new\s+Date\s*\(\s*['"]\d{4}-\d{2}-\d{2}['"]\s*\)/.test(src), false, `Found new Date('YYYY-MM-DD') in ${rel}`);
     }
   });

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'unspent-shell-v1';
+const CACHE_VERSION = 'unspent-shell-v3';
 
 const PRECACHE_ASSETS = [
   './',
@@ -32,6 +32,7 @@ const PRECACHE_ASSETS = [
   './js/data/sync.js',
   './js/ui/dom.js',
   './js/ui/notifications.js',
+  './js/ui/pwa-install.js',
   './js/ui/home.js',
   './js/ui/records.js',
   './js/ui/reports.js',

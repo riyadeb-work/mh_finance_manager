@@ -8,6 +8,7 @@
  */
 
 import { ENTITY_STORES } from './db.js';
+import { SEED_TIMESTAMP, SYNCED_SETTINGS_FIELDS } from './defaults.js';
 import { exportBackup } from './backup.js';
 import { nowIso } from './repo.js';
 
@@ -36,6 +37,143 @@ export function reconcileEntity(local, remote) {
   return { winner: 'local', entity: local };
 }
 
+function settingsFieldTimestamp(entity, field) {
+  if (!entity) return '';
+  if (entity.fieldUpdatedAt && typeof entity.fieldUpdatedAt === 'object' && !Array.isArray(entity.fieldUpdatedAt)) {
+    return typeof entity.fieldUpdatedAt[field] === 'string' ? entity.fieldUpdatedAt[field] : '';
+  }
+  return entity.updatedAt && entity.updatedAt !== SEED_TIMESTAMP ? entity.updatedAt : '';
+}
+
+function pickOldestCreatedAt(a, b) {
+  const vals = [a, b].filter((v) => typeof v === 'string' && v && v !== SEED_TIMESTAMP);
+  if (vals.length === 0) return a || b || SEED_TIMESTAMP;
+  return vals.sort()[0];
+}
+
+/**
+ * Per-field last-write-wins reconciler for settings/main.
+ * Ensures concurrent edits on different devices (e.g., Cycle spending limit on Home
+ * and Cycle start day on Settings) merge cleanly instead of overwriting each other,
+ * and ensures freshly seeded defaults (SEED_TIMESTAMP) never beat real cloud settings.
+ * @param {object|null} local
+ * @param {object|null} remote
+ * @returns {{ winner: 'local'|'remote'|'merged'|'equal', entity: object|null, localChanged: boolean, remoteChanged: boolean }}
+ */
+export function reconcileSettings(local, remote) {
+  if (!local && !remote) {
+    return { winner: 'equal', entity: null, localChanged: false, remoteChanged: false };
+  }
+  if (!local) {
+    return { winner: 'remote', entity: remote, localChanged: true, remoteChanged: false };
+  }
+  if (!remote) {
+    return { winner: 'local', entity: local, localChanged: false, remoteChanged: true };
+  }
+  if (local.deletedAt || remote.deletedAt) {
+    const res = reconcileEntity(local, remote);
+    return {
+      winner: res.winner,
+      entity: res.entity,
+      localChanged: res.winner === 'remote',
+      remoteChanged: res.winner === 'local',
+    };
+  }
+
+  const merged = {
+    ...remote,
+    ...local,
+    id: local.id || remote.id || 'main',
+    createdAt: pickOldestCreatedAt(local.createdAt, remote.createdAt),
+    deletedAt: null,
+  };
+  const fieldUpdatedAt = {};
+  let localChanged = false;
+  let remoteChanged = false;
+  let maxTs = '';
+
+  const bumpMax = (ts) => {
+    if (ts && ts > maxTs) maxTs = ts;
+  };
+  bumpMax(local.updatedAt || '');
+  bumpMax(remote.updatedAt || '');
+
+  for (const field of SYNCED_SETTINGS_FIELDS) {
+    const hasLocal = Object.prototype.hasOwnProperty.call(local, field) && local[field] !== undefined;
+    const hasRemote = Object.prototype.hasOwnProperty.call(remote, field) && remote[field] !== undefined;
+    if (!hasLocal && !hasRemote) continue;
+
+    const localTs = hasLocal ? settingsFieldTimestamp(local, field) : '';
+    const remoteTs = hasRemote ? settingsFieldTimestamp(remote, field) : '';
+
+    if (hasLocal && !hasRemote) {
+      merged[field] = local[field];
+      if (localTs) {
+        fieldUpdatedAt[field] = localTs;
+        remoteChanged = true;
+        bumpMax(localTs);
+      }
+    } else if (!hasLocal && hasRemote) {
+      merged[field] = remote[field];
+      if (remoteTs) {
+        fieldUpdatedAt[field] = remoteTs;
+        bumpMax(remoteTs);
+      }
+      localChanged = true;
+    } else if (remoteTs > localTs) {
+      merged[field] = remote[field];
+      if (remoteTs) {
+        fieldUpdatedAt[field] = remoteTs;
+        bumpMax(remoteTs);
+      }
+      if (local[field] !== remote[field] || settingsFieldTimestamp(local, field) !== remoteTs) {
+        localChanged = true;
+      }
+    } else if (localTs > remoteTs) {
+      merged[field] = local[field];
+      if (localTs) {
+        fieldUpdatedAt[field] = localTs;
+        bumpMax(localTs);
+      }
+      if (local[field] !== remote[field] || settingsFieldTimestamp(remote, field) !== localTs) {
+        remoteChanged = true;
+      }
+    } else {
+      const preferRemoteOverSeed =
+        !localTs &&
+        local.updatedAt === SEED_TIMESTAMP &&
+        Boolean(remote.updatedAt) &&
+        remote.updatedAt !== SEED_TIMESTAMP;
+      if (preferRemoteOverSeed) {
+        merged[field] = remote[field];
+        if (local[field] !== remote[field]) {
+          localChanged = true;
+        }
+      } else {
+        merged[field] = local[field];
+        if (localTs) {
+          fieldUpdatedAt[field] = localTs;
+          bumpMax(localTs);
+        }
+      }
+    }
+  }
+
+  if (Object.keys(fieldUpdatedAt).length > 0) {
+    merged.fieldUpdatedAt = fieldUpdatedAt;
+  } else {
+    delete merged.fieldUpdatedAt;
+  }
+  merged.updatedAt = maxTs || local.updatedAt || remote.updatedAt || SEED_TIMESTAMP;
+
+  let winner = 'equal';
+  if (localChanged && remoteChanged) winner = 'merged';
+  else if (localChanged) winner = 'remote';
+  else if (remoteChanged) winner = 'local';
+
+  return { winner, entity: merged, localChanged, remoteChanged };
+}
+
 /**
  * Core bidirectional sync against any remote adapter matching:
  *   {
@@ -49,6 +187,7 @@ export async function syncWithRemoteAdapter(repo, remoteAdapter) {
   const lastSyncAt = (await repo.getMeta('lastSyncAt')) || null;
   const outbox = await repo.getOutbox();
   const pushedKeys = [];
+  const handledSettingsIds = new Set();
   let pushedCount = 0;
   let pulledCount = 0;
   let conflictsResolved = 0;
@@ -62,14 +201,30 @@ export async function syncWithRemoteAdapter(repo, remoteAdapter) {
     }
 
     const remote = await remoteAdapter.getEntity(entry.collection, entry.id);
-    const { winner, entity } = reconcileEntity(local, remote);
-    if (winner === 'remote' && entity) {
-      await repo.save(entry.collection, entity, { skipOutbox: true, preserveTimestamps: true });
-      pulledCount += 1;
-      conflictsResolved += 1;
-    } else if (winner === 'local') {
-      await remoteAdapter.putEntity(entry.collection, local);
-      pushedCount += 1;
+    if (entry.collection === 'settings') {
+      const res = reconcileSettings(local, remote);
+      if (res.localChanged && res.entity) {
+        await repo.save('settings', res.entity, { skipOutbox: true, preserveTimestamps: true });
+        pulledCount += 1;
+      }
+      if (res.remoteChanged && res.entity) {
+        await remoteAdapter.putEntity('settings', res.entity);
+        pushedCount += 1;
+      }
+      if (res.localChanged && remote) {
+        conflictsResolved += 1;
+      }
+      handledSettingsIds.add(entry.id);
+    } else {
+      const { winner, entity } = reconcileEntity(local, remote);
+      if (winner === 'remote' && entity) {
+        await repo.save(entry.collection, entity, { skipOutbox: true, preserveTimestamps: true });
+        pulledCount += 1;
+        conflictsResolved += 1;
+      } else if (winner === 'local') {
+        await remoteAdapter.putEntity(entry.collection, local);
+        pushedCount += 1;
+      }
     }
     pushedKeys.push(entry.key);
   }
@@ -83,12 +238,48 @@ export async function syncWithRemoteAdapter(repo, remoteAdapter) {
     const remoteDocs = await remoteAdapter.listChangedSince(collection, lastSyncAt);
     for (const remoteDoc of remoteDocs) {
       if (!remoteDoc || !remoteDoc.id) continue;
+      if (collection === 'settings') {
+        if (handledSettingsIds.has(remoteDoc.id)) continue;
+        const local = await repo.getById('settings', remoteDoc.id);
+        const res = reconcileSettings(local, remoteDoc);
+        if (res.localChanged && res.entity) {
+          await repo.save('settings', res.entity, { skipOutbox: true, preserveTimestamps: true });
+          pulledCount += 1;
+          if (local) conflictsResolved += 1;
+        }
+        if (res.remoteChanged && res.entity) {
+          await remoteAdapter.putEntity('settings', res.entity);
+          pushedCount += 1;
+        }
+        handledSettingsIds.add(remoteDoc.id);
+        continue;
+      }
+
       const local = await repo.getById(collection, remoteDoc.id);
       const { winner, entity } = reconcileEntity(local, remoteDoc);
       if (winner === 'remote' && entity) {
         await repo.save(collection, entity, { skipOutbox: true, preserveTimestamps: true });
         pulledCount += 1;
         if (local) conflictsResolved += 1;
+      }
+    }
+  }
+
+  // Always check settings/main directly so Cycle spending limit & Cycle start day
+  // sync even under client clock skew or legacy docs lacking _serverUpdatedAt.
+  if (!handledSettingsIds.has('main')) {
+    const remoteSettings = await remoteAdapter.getEntity('settings', 'main');
+    if (remoteSettings) {
+      const localSettings = await repo.getById('settings', 'main');
+      const res = reconcileSettings(localSettings, remoteSettings);
+      if (res.localChanged && res.entity) {
+        await repo.save('settings', res.entity, { skipOutbox: true, preserveTimestamps: true });
+        pulledCount += 1;
+        if (localSettings) conflictsResolved += 1;
+      }
+      if (res.remoteChanged && res.entity) {
+        await remoteAdapter.putEntity('settings', res.entity);
+        pushedCount += 1;
       }
     }
   }

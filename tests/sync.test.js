@@ -9,8 +9,10 @@ import {
   formatSyncError,
   loadFirebaseConfig,
   reconcileEntity,
+  reconcileSettings,
   syncWithRemoteAdapter,
 } from '../js/data/sync.js';
+import { SEED_TIMESTAMP } from '../js/data/defaults.js';
 import { toPaise } from '../js/core/money.js';
 
 function createMockCloudStore() {
@@ -186,5 +188,137 @@ describe('sync.js — two offline devices, conflict resolution, tombstones, and 
     assert.match(msg, /firestore\.rules/i);
     assert.match(msg, /users\/\{uid\}\/\{document=\*\*\}/);
     assert.equal(formatSyncError(new Error('Network offline')), 'Network offline');
+  });
+
+  it('syncs Cycle spending limit and Cycle start day to a newly seeded second device', async () => {
+    const cloud = createMockCloudStore();
+    const deviceA = createRepository(createMemoryDatabase('devSettingsA'));
+    await deviceA.seedIfEmpty();
+    await deviceA.updateSettings({ monthlyCycleLimit: toPaise(50000) });
+    await deviceA.updateSettings({ cycleStartDay: 15 });
+    await syncWithRemoteAdapter(deviceA, cloud);
+
+    // Brand-new Device B seeds defaults with SEED_TIMESTAMP and must receive Device A's settings
+    const deviceB = createRepository(createMemoryDatabase('devSettingsB'));
+    await deviceB.seedIfEmpty();
+    const seededSettings = await deviceB.getById('settings', 'main');
+    assert.equal(seededSettings.updatedAt, SEED_TIMESTAMP);
+
+    await syncWithRemoteAdapter(deviceB, cloud);
+    const bSettings = await deviceB.getSettings();
+    assert.equal(bSettings.monthlyCycleLimit, toPaise(50000));
+    assert.equal(bSettings.cycleStartDay, 15);
+  });
+
+  it('merges concurrent offline edits to Cycle spending limit and Cycle start day without clobbering either', async () => {
+    const cloud = createMockCloudStore();
+    const deviceA = createRepository(createMemoryDatabase('devMergeA'));
+    const deviceB = createRepository(createMemoryDatabase('devMergeB'));
+    await deviceA.seedIfEmpty();
+    await deviceB.seedIfEmpty();
+
+    // Device A sets Cycle spending limit offline; Device B sets Cycle start day offline
+    await deviceA.updateSettings({ monthlyCycleLimit: toPaise(45000) });
+    await deviceB.updateSettings({ cycleStartDay: 10 });
+
+    await syncWithRemoteAdapter(deviceA, cloud);
+    await syncWithRemoteAdapter(deviceB, cloud);
+    await syncWithRemoteAdapter(deviceA, cloud);
+
+    const aSettings = await deviceA.getSettings();
+    const bSettings = await deviceB.getSettings();
+    assert.equal(aSettings.monthlyCycleLimit, toPaise(45000));
+    assert.equal(aSettings.cycleStartDay, 10);
+    assert.equal(bSettings.monthlyCycleLimit, toPaise(45000));
+    assert.equal(bSettings.cycleStartDay, 10);
+
+    // Explicitly clearing Cycle spending limit back to 0 propagates to the other device
+    await deviceA.updateSettings({ monthlyCycleLimit: 0 });
+    await syncWithRemoteAdapter(deviceA, cloud);
+    await syncWithRemoteAdapter(deviceB, cloud);
+    assert.equal((await deviceB.getSettings()).monthlyCycleLimit, 0);
+    assert.equal((await deviceB.getSettings()).cycleStartDay, 10);
+  });
+
+  it('pulls settings/main even when listChangedSince misses it due to clock skew or missing _serverUpdatedAt', async () => {
+    const baseCloud = createMockCloudStore();
+    await baseCloud.putEntity('settings', {
+      id: 'main',
+      currency: 'INR',
+      locale: 'en-IN',
+      cycleStartDay: 20,
+      warnPct: 85,
+      paceTolerancePct: 10,
+      defaultAccountId: 'acc-cash',
+      monthlyCycleLimit: toPaise(60000),
+      fieldUpdatedAt: {
+        cycleStartDay: '2026-12-20T10:00:00.000Z',
+        monthlyCycleLimit: '2026-12-20T10:05:00.000Z',
+      },
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-20T10:05:00.000Z',
+      deletedAt: null,
+    });
+
+    const skewedAdapter = {
+      getEntity: (col, id) => baseCloud.getEntity(col, id),
+      putEntity: (col, entity) => baseCloud.putEntity(col, entity),
+      listChangedSince: async () => [],
+    };
+
+    const device = createRepository(createMemoryDatabase('devSkew'));
+    await device.seedIfEmpty();
+    await device.setMeta('lastSyncAt', '2026-12-25T00:00:00.000Z');
+    await syncWithRemoteAdapter(device, skewedAdapter);
+
+    const s = await device.getSettings();
+    assert.equal(s.cycleStartDay, 20);
+    assert.equal(s.monthlyCycleLimit, toPaise(60000));
+    assert.equal(s.warnPct, 85);
+  });
+
+  it('reconciles legacy remote settings without fieldUpdatedAt against a freshly seeded or edited device', () => {
+    const legacyRemote = {
+      id: 'main',
+      currency: 'INR',
+      locale: 'en-IN',
+      cycleStartDay: 12,
+      warnPct: 80,
+      paceTolerancePct: 10,
+      defaultAccountId: 'acc-cash',
+      monthlyCycleLimit: toPaise(30000),
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-15T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const seededLocal = {
+      id: 'main',
+      currency: 'INR',
+      locale: 'en-IN',
+      cycleStartDay: 1,
+      warnPct: 80,
+      paceTolerancePct: 10,
+      defaultAccountId: 'acc-cash',
+      monthlyCycleLimit: 0,
+      createdAt: SEED_TIMESTAMP,
+      updatedAt: SEED_TIMESTAMP,
+      deletedAt: null,
+    };
+    const res1 = reconcileSettings(seededLocal, legacyRemote);
+    assert.equal(res1.localChanged, true);
+    assert.equal(res1.remoteChanged, false);
+    assert.equal(res1.entity.cycleStartDay, 12);
+    assert.equal(res1.entity.monthlyCycleLimit, toPaise(30000));
+
+    const editedLocal = {
+      ...seededLocal,
+      monthlyCycleLimit: toPaise(55000),
+      fieldUpdatedAt: { monthlyCycleLimit: '2027-01-02T07:00:00.000Z' },
+      updatedAt: '2027-01-02T07:00:00.000Z',
+    };
+    const res2 = reconcileSettings(editedLocal, legacyRemote);
+    assert.equal(res2.winner, 'merged');
+    assert.equal(res2.entity.cycleStartDay, 12);
+    assert.equal(res2.entity.monthlyCycleLimit, toPaise(55000));
   });
 });
