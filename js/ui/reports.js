@@ -795,7 +795,7 @@ export async function renderReportsScreen(container, ctx) {
               onClick: () => {
                 const rep = buildFullReport({ records, accounts, categories, budgets, settings, todayStr: today, filter: buildFilterPayload() });
                 const csv = exportRecordsToCsv(rep.filteredRecords, accounts, categories);
-                triggerDownload(`mh-wallet-ledger-${today}.csv`, csv, 'text/csv;charset=utf-8');
+                triggerDownload(`unspent-ledger-${today}.csv`, csv, 'text/csv;charset=utf-8');
                 showToast(`Exported ${rep.filteredRecords.length} records to CSV.`);
               },
             },
@@ -809,7 +809,7 @@ export async function renderReportsScreen(container, ctx) {
               className: 'btn btn-secondary btn-sm',
               onClick: async () => {
                 const backup = await exportBackup(repo);
-                triggerDownload(`mh-wallet-${today}.backup.json`, JSON.stringify(backup, null, 2), 'application/json');
+                triggerDownload(`unspent-${today}.backup.json`, JSON.stringify(backup, null, 2), 'application/json');
                 showToast('Downloaded JSON backup.');
               },
             },

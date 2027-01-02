@@ -1,5 +1,5 @@
 /**
- * Default seed data for a fresh MH Wallet v2 installation.
+ * Default seed data for a fresh Unspent installation.
  * Mirrors v1 default categories and includes a default Cash account.
  */
 

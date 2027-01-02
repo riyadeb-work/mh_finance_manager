@@ -1,5 +1,5 @@
 /**
- * Safe DOM helpers for MH Wallet v2.
+ * Safe DOM helpers for Unspent.
  * All text is inserted via textContent / createTextNode — never innerHTML.
  */
 

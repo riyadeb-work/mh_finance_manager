@@ -1,5 +1,5 @@
 /**
- * Pure Budget Engine for MH Wallet v2.
+ * Pure Budget Engine for Unspent.
  * All figures are derived from records in integer paise; never stored.
  * No DOM, no storage, no floating-point rupee arithmetic.
  */

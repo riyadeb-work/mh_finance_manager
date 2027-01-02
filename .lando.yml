@@ -1,4 +1,4 @@
-name: mh-wallet-2
+name: unspent
 recipe: lamp
 config:
   webroot: .

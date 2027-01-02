@@ -1,9 +1,10 @@
 /**
- * Lightweight Promise wrapper over IndexedDB for MH Wallet v2.
+ * Lightweight Promise wrapper over IndexedDB for Unspent.
  * Zero external dependencies. Also provides an in-memory adapter with the exact
  * same async API for dependency-free unit testing under node --test.
  */
 
+// Keep legacy IndexedDB name so existing local user data is preserved across the rename.
 export const DB_NAME = 'mh_wallet_v2';
 export const DB_VERSION = 1;
 

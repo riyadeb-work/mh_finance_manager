@@ -37,6 +37,20 @@ export async function renderMoreScreen(container, ctx) {
             el('span', { className: 'cycle-sub', style: { fontWeight: '400' } }, item.sub)
           )
         )
+      ),
+      el(
+        'footer',
+        { className: 'brand-footer' },
+        el('strong', null, 'Unspent'),
+        el('span', { 'aria-hidden': 'true' }, '·'),
+        el('span', null, 'unspent.meghive.com'),
+        el('span', { 'aria-hidden': 'true' }, '·'),
+        el(
+          'span',
+          null,
+          'Made by ',
+          el('a', { href: 'https://meghive.com', target: '_blank', rel: 'noopener noreferrer' }, 'meghive.com')
+        )
       )
     )
   );

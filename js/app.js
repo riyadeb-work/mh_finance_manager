@@ -1,5 +1,5 @@
 /**
- * MH Wallet v2 — Application bootstrap, full route wiring, App Lock,
+ * Unspent — Application bootstrap, full route wiring, App Lock,
  * limit-crossing notifications, auto-sync, and PWA lifecycle.
  */
 
@@ -91,7 +91,7 @@ function registerServiceWorker() {
     .then((reg) => {
       const promptUpdate = (worker) => {
         if (!worker) return;
-        addBanner('sw-update-banner', 'Update available for MH Wallet.', {
+        addBanner('sw-update-banner', 'Update available for Unspent.', {
           actionLabel: 'Update now',
           onAction: () => worker.postMessage({ type: 'SKIP_WAITING' }),
         });
@@ -176,7 +176,7 @@ async function enforceAppLock(repo) {
 
     const screen = el(
       'div',
-      { className: 'lock-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Unlock MH Wallet' },
+      { className: 'lock-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Unlock Unspent' },
       el(
         'form',
         {
@@ -195,7 +195,7 @@ async function enforceAppLock(repo) {
           },
         },
         icon('lock'),
-        el('h1', { className: 'page-title', style: { margin: '8px 0 12px' } }, 'MH Wallet Locked'),
+        el('h1', { className: 'page-title', style: { margin: '8px 0 12px' } }, 'Unspent Locked'),
         pinInput,
         errEl,
         el('button', { type: 'submit', className: 'btn btn-primary', style: { width: '100%', marginTop: '10px' } }, 'Unlock')

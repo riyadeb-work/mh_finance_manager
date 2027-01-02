@@ -660,7 +660,7 @@ export async function openAddRecordSheet(ctx, options = {}) {
   }
 
   // Payee input with datalist + smart category preselection
-  const payeeListId = 'mh-payee-suggestions';
+  const payeeListId = 'unspent-payee-suggestions';
   const payeeDatalist = el(
     'datalist',
     { id: payeeListId },

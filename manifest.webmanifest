@@ -1,7 +1,7 @@
 {
-  "name": "MH Wallet v2",
-  "short_name": "MH Wallet",
-  "description": "Mobile-first daily and monthly budget & expense manager.",
+  "name": "Unspent",
+  "short_name": "Unspent",
+  "description": "Mobile-first daily and monthly budget & expense manager by meghive.com.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

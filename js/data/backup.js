@@ -1,5 +1,5 @@
 /**
- * Schema-validated JSON backup, import preview, and safe restore for MH Wallet v2.
+ * Schema-validated JSON backup, import preview, and safe restore for Unspent.
  * Supports both v2 backup JSON and legacy v1 JSON backups.
  * Always creates a safety backup before replacing or merging.
  */
@@ -9,6 +9,7 @@ import { ENTITY_STORES } from './db.js';
 import { isV1Payload, migrateV1Data, summarizeRecordsByType, transformV1ToV2 } from './migrate.js';
 import { nowIso } from './repo.js';
 
+// Keep legacy backup format identifier so existing exported backups remain compatible.
 export const BACKUP_FORMAT = 'mh-wallet-v2-backup';
 export const BACKUP_SCHEMA_VERSION = 2;
 
@@ -82,7 +83,7 @@ export function validateBackupSchema(payload) {
     return {
       valid: false,
       format,
-      errors: ['Unrecognised backup format. Expected an MH Wallet v2 or v1 JSON backup.'],
+      errors: ['Unrecognised backup format. Expected an Unspent (or legacy v1/v2) JSON backup.'],
       warnings,
     };
   }

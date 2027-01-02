@@ -1,5 +1,5 @@
 /**
- * Simple hash-based router for MH Wallet v2.
+ * Simple hash-based router for Unspent.
  * Supports relative static hosting (GitHub Pages / Firebase Hosting subfolders).
  */
 

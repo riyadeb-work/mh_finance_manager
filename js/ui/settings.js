@@ -29,6 +29,7 @@ function downloadJson(filename, obj) {
 }
 
 export async function hashPin(pin) {
+  // Keep legacy salt prefix so existing App Lock PIN hashes remain valid.
   const enc = new TextEncoder().encode(`mh-wallet-pin:${pin}`);
   const buf = await crypto.subtle.digest('SHA-256', enc);
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -90,7 +91,7 @@ export async function renderSettingsScreen(container, ctx) {
         const doRestore = () => restoreBackup(repo, pendingImportJson, {
           mode,
           onSafetyBackup: (safety) => {
-            downloadJson(`mh-wallet-pre-restore-${today}.backup.json`, safety);
+            downloadJson(`unspent-pre-restore-${today}.backup.json`, safety);
           },
         });
         const res = ctx.cloud?.runWithoutAutoSync
@@ -288,7 +289,7 @@ export async function renderSettingsScreen(container, ctx) {
               className: 'btn btn-secondary',
               onClick: async () => {
                 const backup = await exportBackup(repo);
-                downloadJson(`mh-wallet-${today}.backup.json`, backup);
+                downloadJson(`unspent-${today}.backup.json`, backup);
                 showToast('JSON backup exported.');
                 await ctx.rerender();
               },
@@ -330,7 +331,21 @@ export async function renderSettingsScreen(container, ctx) {
         el('h2', { style: { margin: '0 0 8px', fontSize: '0.96rem' } }, 'User Account & Cloud Sync'),
         authPanel ? authPanel.element : el('div', { className: 'cycle-sub' }, 'Cloud sync unavailable.')
       ),
-      // 5. Danger Zone — Delete all data & factory reset
+      // 5. About Unspent
+      el(
+        'div',
+        { className: 'card', style: { marginBottom: '12px' } },
+        el('h2', { style: { margin: '0 0 8px', fontSize: '0.96rem' } }, 'About Unspent'),
+        el('div', { className: 'kv-row' }, el('span', null, 'App'), el('strong', null, 'Unspent')),
+        el('div', { className: 'kv-row' }, el('span', null, 'Domain'), el('span', null, 'unspent.meghive.com')),
+        el(
+          'div',
+          { className: 'kv-row' },
+          el('span', null, 'Made by'),
+          el('a', { href: 'https://meghive.com', target: '_blank', rel: 'noopener noreferrer', style: { fontWeight: '600' } }, 'meghive.com')
+        )
+      ),
+      // 6. Danger Zone — Delete all data & factory reset
       el(
         'div',
         { className: 'card danger-zone-card' },
@@ -359,7 +374,7 @@ export async function renderSettingsScreen(container, ctx) {
                 if (!ok) return;
                 try {
                   const safety = await exportBackup(repo, { includeDeleted: true, updateLastBackupMeta: false });
-                  downloadJson(`mh-wallet-pre-reset-${today}.backup.json`, safety);
+                  downloadJson(`unspent-pre-reset-${today}.backup.json`, safety);
                   const doReset = () => factoryResetLocal(repo);
                   if (ctx.cloud?.runWithoutAutoSync) {
                     await ctx.cloud.runWithoutAutoSync(doReset);
@@ -393,7 +408,7 @@ export async function renderSettingsScreen(container, ctx) {
                     if (!ok) return;
                     try {
                       const safety = await exportBackup(repo, { includeDeleted: true, updateLastBackupMeta: false });
-                      downloadJson(`mh-wallet-pre-reset-all-${today}.backup.json`, safety);
+                      downloadJson(`unspent-pre-reset-all-${today}.backup.json`, safety);
                       await ctx.cloud.runWithoutAutoSync(async () => {
                         await ctx.cloud.resetCloud();
                         await factoryResetLocal(repo);

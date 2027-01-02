@@ -1,6 +1,6 @@
 /**
  * Shared Firebase Account & Cloud Sync UI (modal sheet + inline Settings panel).
- * Matches mh_finance_manager auth controls while preserving MH Wallet v2 design tokens,
+ * Matches legacy auth controls while preserving Unspent design tokens,
  * safe DOM creation (no innerHTML), dark mode, and backup-first Force Push / Force Pull.
  */
 
@@ -424,7 +424,7 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
           updateLoggedInStatus(cloud.getState());
           try {
             const r = await cloud.forcePush({
-              onSafetyBackup: (b) => downloadJson(`mh-wallet-pre-force-push-${today}.backup.json`, b),
+              onSafetyBackup: (b) => downloadJson(`unspent-pre-force-push-${today}.backup.json`, b),
             });
             const msg = `Force pushed ${r.pushedCount} items to cloud.`;
             setAlert(msg, 'ok');
@@ -463,7 +463,7 @@ export function createAuthPanel(ctx, { showProjectLine = true, onAfterChange = n
           updateLoggedInStatus(cloud.getState());
           try {
             const r = await cloud.forcePull({
-              onSafetyBackup: (b) => downloadJson(`mh-wallet-pre-force-pull-${today}.backup.json`, b),
+              onSafetyBackup: (b) => downloadJson(`unspent-pre-force-pull-${today}.backup.json`, b),
             });
             const msg = `Force pulled ${r.pulledCount} items from cloud.`;
             setAlert(msg, 'ok');

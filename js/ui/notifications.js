@@ -1,5 +1,5 @@
 /**
- * Browser Notification helper for MH Wallet v2 (Section 6).
+ * Browser Notification helper for Unspent (Section 6).
  * - Requests permission ONLY when the user explicitly enables notifications
  * - Fires a notification after a save that crosses a budget limit
  * - Never promises scheduled background reminders when the app is closed
@@ -75,7 +75,7 @@ export async function notifyIfLimitCrossed(repo, savedRecord) {
       : `${affected.name} is ${fmt(affected.overTodayBy)} over today's allowance.`;
 
   try {
-    new Notification('MH Wallet budget alert', {
+    new Notification('Unspent budget alert', {
       body,
       icon: './app-icons/icon-192.png',
     });

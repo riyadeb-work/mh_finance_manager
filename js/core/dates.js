@@ -1,5 +1,5 @@
 /**
- * Pure local calendar date utilities for MH Wallet v2.
+ * Pure local calendar date utilities for Unspent.
  * All dates are represented as 'YYYY-MM-DD' strings.
  * NEVER calls new Date('YYYY-MM-DD'); all parsing uses explicit integer parts.
  */

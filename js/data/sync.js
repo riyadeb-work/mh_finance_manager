@@ -1,5 +1,5 @@
 /**
- * Optional Cloud Sync engine for MH Wallet v2 (Section 8).
+ * Optional Cloud Sync engine for Unspent (Section 8).
  * - One Firestore document per entity: users/{uid}/{collection}/{id}
  * - Pinned Firebase modular SDK loaded ONLY via dynamic import() when sync is used
  * - App works fully offline with no network and no firebase-config.js

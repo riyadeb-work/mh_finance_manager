@@ -1,5 +1,5 @@
 /**
- * Migration engine from MH Wallet v1 to v2.
+ * Migration engine from legacy MH Wallet v1 to Unspent (v2 schema).
  * Supports localStorage keys (mh_wallet_m3_v2, walletpro_m3_blank_v2),
  * v1 JSON backups, and legacy Firestore users/{uid} documents.
  *
@@ -78,7 +78,7 @@ function normalizeDateOrFallback(dateStr, fallback) {
 }
 
 /**
- * Checks same-origin localStorage for legacy v1 MH Wallet keys without mutating them.
+ * Checks same-origin localStorage for legacy v1 backup keys without mutating them.
  * @param {Storage} [storage=globalThis.localStorage]
  * @returns {{ key: string, data: object }|null}
  */
@@ -100,7 +100,7 @@ export function detectV1LocalStorage(storage = globalThis.localStorage) {
 }
 
 /**
- * Heuristic check for whether a parsed JSON object looks like a v1 MH Wallet payload.
+ * Heuristic check for whether a parsed JSON object looks like a legacy v1 payload.
  * @param {unknown} obj
  * @returns {boolean}
  */
@@ -141,7 +141,7 @@ export function summarizeRecordsByType(records, isV1Rupees = false) {
  */
 export function transformV1ToV2(v1, migrationDate = todayStr()) {
   if (!isV1Payload(v1)) {
-    throw new TypeError('Input does not match the MH Wallet v1 shape');
+    throw new TypeError('Input does not match the legacy v1 backup shape');
   }
 
   const ts = nowIso();

@@ -1,5 +1,5 @@
 /**
- * Optional Firebase configuration for MH Wallet v2 cloud sync.
+ * Optional Firebase configuration for Unspent cloud sync.
  * Copy this file to `firebase-config.js` (which is gitignored) and fill in
  * your Firebase web app credentials. The app runs 100% offline without it.
  */

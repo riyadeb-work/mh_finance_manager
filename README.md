@@ -1,6 +1,8 @@
-# MH Wallet v2
+# Unspent
 
 A mobile-first, offline-first daily and monthly budget & expense manager built with vanilla HTML, CSS, and JavaScript ES modules — zero framework, zero bundler, zero build step.
+
+Hosted at [unspent.meghive.com](https://unspent.meghive.com) · Made by [meghive.com](https://meghive.com).
 
 ## Key Capabilities
 - **Daily & Monthly Budget Engine** (`js/core/budget.js`): integer-paise math, real cycle lengths (28–31 days, configurable `cycleStartDay` 1–28), daily `spread` and `none` rollover, `daily` and `cycle` pacing, mid-cycle start dates, optional positive carry-over, versioned history (past cycles stay intact), pace/forecast warnings, and live save-time previews.
@@ -32,7 +34,7 @@ node --test tests/*.test.js
 ### GitHub Pages
 1. Push the repository to GitHub (keep `firebase-config.js` excluded via `.gitignore` unless you intend to publish your public Firebase web config for a hosted personal instance).
 2. In **Settings → Pages**, set the source to your branch root (`/`).
-3. All asset, manifest, and Service Worker paths are relative (`./`), so subfolder URLs like `https://<user>.github.io/mh-wallet-v2/` work out of the box.
+3. All asset, manifest, and Service Worker paths are relative (`./`), so custom domains like `https://unspent.meghive.com/` and subfolder URLs work out of the box.
 
 ### Firebase Hosting
 1. Install the Firebase CLI (`npm i -g firebase-tools`) and run `firebase login`.
@@ -53,4 +55,4 @@ The app starts and works completely offline without Firebase. To enable cross-de
 - **Export JSON**: Go to **More → Settings → Backup & restore → Export JSON backup** (or **Reports → JSON**) to download a schema-versioned `.backup.json` file.
 - **Export CSV**: Go to **Reports → CSV** to export the currently filtered ledger with every field quoted and formula prefixes (`= + - @`) escaped.
 - **Restore / Import v1 or v2 JSON**: Go to **More → Settings → Import v1/v2 JSON**. The app validates the schema, previews entity counts and date range, automatically downloads a safety backup of your current data, and lets you choose **Merge** (newer `updatedAt` wins) or **Replace all**.
-- **Legacy v1 `localStorage`**: On the same origin as v1, MH Wallet v2 detects `mh_wallet_m3_v2` / `walletpro_m3_blank_v2` automatically and offers a one-click import that leaves v1 data untouched.
+- **Legacy v1 `localStorage`**: On the same origin as v1, Unspent detects `mh_wallet_m3_v2` / `walletpro_m3_blank_v2` automatically and offers a one-click import that leaves v1 data untouched.

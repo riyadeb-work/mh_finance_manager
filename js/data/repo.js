@@ -1,5 +1,5 @@
 /**
- * Data repository for MH Wallet v2.
+ * Data repository for Unspent.
  * Enforces UUID generation, timestamps, soft deletes, outbox tracking for sync,
  * archive-only protection for accounts/categories with records, and derived balances.
  */

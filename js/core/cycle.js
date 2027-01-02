@@ -1,5 +1,5 @@
 /**
- * Pure billing/budget cycle utilities for MH Wallet v2.
+ * Pure billing/budget cycle utilities for Unspent.
  * Supports cycleStartDay 1..28, deriving exact cycle dates and real day counts (28..31).
  */
 

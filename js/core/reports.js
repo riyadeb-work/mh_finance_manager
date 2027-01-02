@@ -1,5 +1,5 @@
 /**
- * Pure Reports & Export Engine for MH Wallet v2 (Section 5).
+ * Pure Reports & Export Engine for Unspent (Section 5).
  * No DOM, no storage. All arithmetic in integer paise.
  *
  * Accounting rules:

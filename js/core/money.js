@@ -1,5 +1,5 @@
 /**
- * Pure money utilities for MH Wallet v2.
+ * Pure money utilities for Unspent.
  * All monetary amounts are stored and calculated as integer paise (1 INR = 100 paise).
  * Never perform arithmetic on floating-point rupees.
  */
